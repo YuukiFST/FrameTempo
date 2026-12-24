@@ -1,0 +1,10 @@
+# Só o que é do projeto; o resto da pasta é software de terceiros.
+/*
+!/.gitignore
+!/README.md
+!/src/
+!/bench/
+!/.perf/
+bin/
+obj/
+!/.perf/bin/

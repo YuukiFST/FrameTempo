@@ -1,0 +1,110 @@
+<Window x:Class="FrameTempo.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:FrameTempo"
+        Title="FrameTempo" Width="860" Height="500" MinWidth="720" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Canvas}" Foreground="{StaticResource Foreground}"
+        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="290" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <Border Background="{StaticResource Sidebar}">
+      <DockPanel Margin="12">
+        <TextBox x:Name="Filter" DockPanel.Dock="Top" Tag="Filter games" AutomationProperties.Name="Filter games"
+                 TextChanged="OnFilterChanged" />
+        <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="8" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <Button x:Name="AddGame" Content="Add game…" Background="{StaticResource Accent}" Foreground="{StaticResource Canvas}"
+                  Click="OnAddGame">
+            <Button.Resources>
+              <SolidColorBrush x:Key="ControlHover" Color="#6BD3A0" />
+            </Button.Resources>
+          </Button>
+          <Button x:Name="AddRunning" Grid.Column="2" Content="Running now" Click="OnAddRunning"
+                  ToolTip="Add a game that is already running" />
+        </Grid>
+        <ListBox x:Name="Games" Margin="0,8,0,0" Background="Transparent" BorderThickness="0" Padding="0"
+                 ItemContainerStyle="{StaticResource GameRow}" HorizontalContentAlignment="Stretch"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="Games" SelectionChanged="OnGameSelected">
+          <ListBox.ItemTemplate>
+            <DataTemplate DataType="{x:Type local:GameListItem}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Text="{Binding Summary}" Foreground="{StaticResource Muted}" Margin="8,0,0,0" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <DockPanel Grid.Column="1" Margin="20,12,20,16">
+      <Border x:Name="Notice" DockPanel.Dock="Bottom" Background="{StaticResource Control}" CornerRadius="6"
+              Padding="12,6" Margin="0,12,0,0" Visibility="Collapsed">
+        <DockPanel>
+          <Button x:Name="NoticeAction" DockPanel.Dock="Right" Margin="12,0,0,0" Background="{StaticResource Border}" Click="OnNoticeAction" />
+          <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" MinHeight="19"
+                     AutomationProperties.LiveSetting="Polite" />
+        </DockPanel>
+      </Border>
+
+      <DockPanel x:Name="Editor">
+        <DockPanel DockPanel.Dock="Top" Height="32">
+          <Button x:Name="RemoveGame" DockPanel.Dock="Right" Content="Remove" Click="OnRemoveGame" />
+          <TextBlock x:Name="GameTitle" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+        <TextBlock x:Name="GlobalHint" DockPanel.Dock="Top" Text="Applies to every game that is not on the list."
+                   Foreground="{StaticResource Muted}" />
+
+        <WrapPanel DockPanel.Dock="Top" Margin="0,12,0,0">
+          <CheckBox x:Name="LimitEnabled" Content="Limit FPS" Style="{StaticResource Switch}" Margin="0,0,16,0"
+                    Checked="OnLimitToggled" Unchecked="OnLimitToggled" />
+          <TextBox x:Name="FpsInput" Width="72" AutomationProperties.Name="FPS limit" LostKeyboardFocus="OnFpsCommitted"
+                   KeyDown="OnFpsKeyDown" />
+          <StackPanel x:Name="Presets" Orientation="Horizontal" />
+        </WrapPanel>
+        <TextBlock x:Name="FpsError" DockPanel.Dock="Top" Foreground="{StaticResource Danger}" Margin="0,4,0,0" Visibility="Collapsed" />
+
+        <StackPanel DockPanel.Dock="Top" Margin="0,12,0,0">
+          <Border Background="{StaticResource Control}" CornerRadius="6" Padding="2" HorizontalAlignment="Left">
+            <StackPanel x:Name="Modes" Orientation="Horizontal" AutomationProperties.Name="Limiter mode" />
+          </Border>
+          <TextBlock x:Name="ModeDescription" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" />
+        </StackPanel>
+
+        <DockPanel x:Name="LatencyRow" DockPanel.Dock="Top" Margin="0,12,0,0">
+          <TextBlock DockPanel.Dock="Bottom" x:Name="LatencyDescription" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+          <TextBlock Text="Latency cut" VerticalAlignment="Center" Margin="0,0,12,0" />
+          <Button x:Name="AutoTune" DockPanel.Dock="Right" Content="Auto-tune" Margin="12,0,0,0" Click="OnAutoTune"
+                  ToolTipService.ShowOnDisabled="True" />
+          <TextBlock x:Name="LatencyValue" DockPanel.Dock="Right" Width="40" TextAlignment="Right" VerticalAlignment="Center"
+                     Typography.NumeralAlignment="Tabular" />
+          <Slider x:Name="LatencyCut" Maximum="90" SmallChange="1" LargeChange="5" IsMoveToPointEnabled="True"
+                  AutomationProperties.Name="Latency cut" ValueChanged="OnLatencyCutMoved" />
+        </DockPanel>
+
+        <DockPanel Margin="0,16,0,0">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock x:Name="LiveDetails" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" VerticalAlignment="Bottom"
+                       Typography.NumeralAlignment="Tabular" />
+            <TextBlock x:Name="LiveFps" FontSize="20" Typography.NumeralAlignment="Tabular" />
+          </DockPanel>
+          <local:FrametimeGraph x:Name="Graph" AutomationProperties.Name="Time per frame" />
+        </DockPanel>
+      </DockPanel>
+    </DockPanel>
+  </Grid>
+</Window>
