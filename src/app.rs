@@ -9,6 +9,7 @@ use crate::live::{LiveGame, SharedMemory};
 use crate::paint::{Theme, invalidate};
 use crate::profiles::{GLOBAL, Profiles};
 use crate::readings::Readings;
+use crate::routes::Routes;
 use crate::settings::{LimitSettings, LimiterMode, RememberedLimits};
 use crate::slider::SliderRange;
 use crate::tuning::AutoTuner;
@@ -18,6 +19,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
 mod latency;
+mod limiter;
 mod rows;
 
 /// Desktop programs also show up in RTSS, at a few FPS.
@@ -80,6 +82,7 @@ pub struct App {
     profiles: Option<Profiles>,
     memory: Option<SharedMemory>,
     tuner: AutoTuner,
+    routes: Routes,
     remembered: RememberedLimits,
     refresh_rate: f64,
     games: Vec<Game>,
@@ -108,6 +111,7 @@ impl App {
             profiles: None,
             memory: None,
             tuner: AutoTuner::new(),
+            routes: Routes::load(),
             remembered: RememberedLimits::load(),
             refresh_rate,
             games: Vec::new(),
@@ -132,6 +136,8 @@ impl App {
         self.reload(GLOBAL);
         self.select(0);
         self.upgrade_outdated_profiles();
+        self.let_rtss_in_everywhere();
+        self.check_games();
         if crate::win::is_process_running("framepacer.exe") {
             self.show_notice("Close framepacer. Two limiters in the same game interfere with each other.", NoticeAction::Dismiss);
         }
@@ -238,6 +244,7 @@ impl App {
             }
         }
         self.reload(name);
+        self.check_games();
     }
 
     fn create_profile(&mut self, name: &str) -> Result<()> {
@@ -256,6 +263,7 @@ impl App {
         let (name, title) = (game.name.clone(), game.title().to_owned());
         match profiles.delete(&name) {
             Ok(backup) => {
+                self.leave_engine(&name);
                 self.reload(GLOBAL);
                 self.focus_selected();
                 let text = format!("{title} was removed. It now follows \u{201C}All other games\u{201D}.");
@@ -280,6 +288,9 @@ impl App {
                 return self.report(&error);
             }
             game.settings = settings;
+            let name = game.name.clone();
+            self.set_engine_limit(&name, settings.fps);
+            self.decide_limiter(&name);
         }
         if settings.fps > 0.0 {
             self.remembered.remember(&self.games[self.selected].name, settings.fps);
@@ -296,7 +307,7 @@ impl App {
     }
 
     fn show_mode(&self) {
-        self.controls.label_mode(self.selected_mode());
+        self.controls.label_mode(&self.mode_label());
     }
 
     pub fn selected_mode(&self) -> &'static str {
@@ -326,14 +337,18 @@ impl App {
         for live in &running {
             if let Some(index) = self.find(&live.executable) {
                 self.icons.learn(&live.path);
+                self.routes.check_files(&live.executable, Some(&live.path));
                 self.icons.load(&self.games[index].name);
             }
         }
         let numbers = self.live_numbers().map(str::to_owned);
+        let mut has_engine = false;
         let other = running.iter().find(|live| live.fps >= SLOWEST_GAME_FPS && self.find(&live.executable).is_none());
         for (index, game) in self.games.iter_mut().enumerate() {
             let live = if game.is_global() { other } else { running.iter().find(|live| live.executable.eq_ignore_ascii_case(&game.name)) };
-            let live = live.map(|live| Readings::new(&game.settings, live));
+            let inside = self.routes.engine_of(&game.name).and_then(|engine| Readings::from_engine(&engine.stats()));
+            has_engine |= inside.is_some();
+            let live = inside.or_else(|| live.map(|live| Readings::new(&game.settings, live)));
             // In a steady game the numbers barely change, and redrawing the same ones would take CPU from it.
             let has_moved = live.as_ref().map(|live| &live.recent_fps) != game.live.as_ref().map(|live| &live.recent_fps);
             game.live = live;
@@ -344,7 +359,7 @@ impl App {
         if self.live_numbers() != numbers.as_deref() {
             invalidate(self.window, Some(self.layout.caption.to_pixels(self.theme.scale)));
         }
-        !running.is_empty()
+        has_engine || !running.is_empty()
     }
 
     // ---------- notices and layout ----------
@@ -369,7 +384,10 @@ impl App {
             NoticeAction::UndoRemoval { game, backup } => {
                 let restored = self.profiles.as_ref().map_or(Ok(()), |profiles| profiles.restore(&game, &backup));
                 match restored {
-                    Ok(()) => self.reload(&game),
+                    Ok(()) => {
+                        self.reload(&game);
+                        self.check_games();
+                    }
                     Err(error) => self.report(&error),
                 }
             }
@@ -398,10 +416,11 @@ impl App {
     }
 
     fn arrange(&mut self) {
+        let mode = self.mode_label();
         let content = Content {
             row_count: self.games.len(),
             first_row: self.first_row,
-            mode: self.selected_mode(),
+            mode: &mode,
             notice: self.notice.as_ref().map(|notice| layout::Notice { text: &notice.text, action: notice.action.label() }),
         };
         self.layout = Layout::new(&self.theme, &content);

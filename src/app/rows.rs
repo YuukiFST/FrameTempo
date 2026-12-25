@@ -74,6 +74,9 @@ impl App {
 
     fn drag_to(&mut self, from: Option<f32>, fps: f64) {
         self.drag = Some(Drag { from, fps: Some(fps) });
+        // Unlike RTSS, the engine changes its limit without a slow frame, so the player feels it while dragging.
+        let name = self.selected_game().name.clone();
+        self.set_engine_limit(&name, fps);
         self.failed_row = None;
         self.show_limit(self.selected);
         self.arrange();

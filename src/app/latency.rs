@@ -7,6 +7,7 @@ use crate::tuning::Tuning;
 impl App {
     /// One reading of the automatic tuning. Returns whether a game is being measured, which needs frequent readings.
     pub fn tune(&mut self) -> bool {
+        self.follow_games();
         let Some(memory) = &self.memory else { return false };
         let games = &self.games;
         let settings_of = |name: &str| games.iter().find(|game| !game.is_global() && game.name.eq_ignore_ascii_case(name)).map(|game| game.settings);

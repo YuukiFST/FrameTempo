@@ -50,6 +50,11 @@ impl Icons {
         }
     }
 
+    /// Where the game's executable was last seen, if it is still there.
+    pub fn path_of(&self, game: &str) -> Option<&Path> {
+        self.paths.get(&game.to_lowercase())?.iter().map(PathBuf::as_path).find(|path| path.is_file())
+    }
+
     pub fn load(&mut self, game: &str) {
         let key = game.to_lowercase();
         if !self.icons.contains_key(&key) {

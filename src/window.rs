@@ -5,6 +5,7 @@ use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
 use crate::frame::{WIDTH, frame_message, remove_title_bar};
 use crate::paint::{CANVAS, FOREGROUND, MUTED, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
+use crate::routes::Choice;
 use crate::slider::{SLIDER_DRAGGED, SLIDER_PRESSED, SLIDER_RELEASED, SLIDER_REMOVED};
 use crate::view::draw_window;
 use crate::win::{from_wide, wide};
@@ -32,6 +33,7 @@ const WAITING_MS: u32 = 1000;
 /// Menu items, far from the numbers of the games and modes.
 const CHOOSE_FILE: usize = 10_000;
 const REMOVE: usize = 10_001;
+const LIMITER: usize = 10_002;
 /// The window is created with this height and soon fits the content.
 const FIRST_HEIGHT: f32 = 240.0;
 
@@ -201,7 +203,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 SetWindowPos(window, null_mut(), area.left, area.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 with_app(App::relayout);
             }
-            WM_DESTROY => PostQuitMessage(0),
+            WM_DESTROY => {
+                with_app(App::let_rtss_in_everywhere);
+                PostQuitMessage(0);
+            }
             _ => return DefWindowProcW(window, message, wparam, lparam),
         }
         0
@@ -378,6 +383,7 @@ fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
 
 /// The modes of the selected game and, if it has its own profile, its removal.
 fn open_mode_menu(window: HWND) {
+    let limiter = with_app(|app| app.is_connected().then(|| app.limiter_menu())).flatten().flatten();
     let Some(Some((current, is_removable))) = with_app(|app| app.is_connected().then(|| (app.selected_mode(), !app.selected_game().is_global()))) else { return };
     // SAFETY: the menu is destroyed at the end, and it copies the texts.
     let chosen = unsafe {
@@ -385,6 +391,13 @@ fn open_mode_menu(window: HWND) {
         for (i, (_, name, description)) in MODES.iter().enumerate() {
             let check = if *name == current { MF_CHECKED } else { 0 };
             AppendMenuW(menu, MF_STRING | check, i + 1, wide(&format!("{name}\t{description}")).as_ptr());
+        }
+        if let Some(limiter) = &limiter {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&limiter.status).as_ptr());
+            if let Some(action) = &limiter.action {
+                AppendMenuW(menu, MF_STRING, LIMITER, wide(action.label).as_ptr());
+            }
         }
         if is_removable {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -401,10 +414,23 @@ fn open_mode_menu(window: HWND) {
         REMOVE => {
             with_app(App::remove_selected);
         }
+        LIMITER => {
+            let Some(choice) = limiter.and_then(|limiter| limiter.action).map(|action| action.choice) else { return };
+            if choice != Choice::Confirmed || confirms_no_anticheat(window) {
+                with_app(|app| app.choose_limiter(choice));
+            }
+        }
         mode => {
             with_app(|app| app.choose_mode(mode - 1));
         }
     }
+}
+
+/// The one question that can cost the player an account, so it is asked and defaults to no.
+fn confirms_no_anticheat(window: HWND) -> bool {
+    let text = "FrameTempo's engine runs inside the game. An anticheat can ban your account for that.\n\nAre you sure this game has no anticheat and no online matches?";
+    // SAFETY: the texts live until the box closes.
+    unsafe { MessageBoxW(window, wide(text).as_ptr(), wide(TITLE).as_ptr(), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES }
 }
 
 /// Dark menus have no documented API; Explorer itself uses this uxtheme function, exported only by number.

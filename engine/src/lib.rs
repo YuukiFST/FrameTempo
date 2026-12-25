@@ -11,7 +11,8 @@ mod reserve;
 mod shared;
 
 use pacer::Report;
-use shared::{Api, INTERVALS, MAGIC, Shared, VERSION, mapping_name};
+use present::Api;
+use shared::{INTERVALS, MAGIC, Shared, VERSION, mapping_name};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;

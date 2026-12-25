@@ -3,6 +3,7 @@
 //! Each extra pair waits that long and then changes the limit. Prints the reserve and the latency once a second until the program closes.
 
 #[path = "../../src/engine.rs"]
+#[allow(dead_code)]
 mod engine;
 #[path = "../../src/win.rs"]
 #[allow(dead_code)]
@@ -16,7 +17,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| arguments.get(i).and_then(|text| text.parse::<f64>().ok());
-    let library = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join(engine::LIBRARY);
+    let library = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("FrameTempoEngine64.dll");
     let process = loop {
         if let Some(process) = find(&arguments[0]) {
             break process;
@@ -45,7 +46,7 @@ fn main() {
         }
         let stats = engine.stats();
         let average = stats.intervals_ms.iter().sum::<f64>() / stats.intervals_ms.len().max(1) as f64;
-        eprintln!("frames {} fps {:.1} latency {:.2} reserve {:.2}", stats.frames, 1000.0 / average, stats.latency_ms, stats.reserve_ms);
+        eprintln!("frames {} fps {:.1} latency {:.2} ", stats.frames, 1000.0 / average, stats.latency_ms);
         std::thread::sleep(Duration::from_millis(if number(next).is_some() { 20 } else { 1000 }));
     }
 }

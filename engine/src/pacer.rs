@@ -13,9 +13,8 @@ use std::collections::VecDeque;
 const CATCH_UP: f64 = 0.003;
 /// Time lost beyond this many frames stays lost: it was a loading screen, not a slow frame.
 const LARGEST_DEBT: i64 = 2;
-/// How long the card may stand still between frames, as a share of its frame: the price of not having a queue.
-const IDLE_SHARE: f64 = 0.01;
-const IDLE_NS: i64 = 30 * US;
+/// How long the card takes to go from one frame to the next that is already there. More than this, it was waiting for the game.
+const HANDOVER_NS: f64 = 40.0 * US as f64;
 
 struct Pending {
     frame: u64,
@@ -54,7 +53,7 @@ impl Queue {
         const FIRST_RETURN: f64 = 0.01;
         const RETURN: f64 = 0.001;
         let largest = 2.0 * self.interval;
-        let excess = idle as f64 - IDLE_SHARE * self.interval - IDLE_NS as f64;
+        let excess = idle as f64 - HANDOVER_NS;
         if excess > 0.0 {
             (self.lead, self.has_settled) = (self.lead + excess, true);
         } else {

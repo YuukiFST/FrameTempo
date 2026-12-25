@@ -3,7 +3,6 @@
 use crate::clock::{MS, now};
 use crate::gpu::Timeline;
 use crate::pacer::Pacer;
-use crate::shared::Api;
 use crate::{publish, wanted_period};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
@@ -12,6 +11,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static PACED: Mutex<Option<Paced>> = Mutex::new(None);
 /// Set when the engine failed inside this game: from then on it only passes calls along.
 static IS_BROKEN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Api {
+    D3D11 = 1,
+    D3D12 = 2,
+    Vulkan = 3,
+    /// Presents through DXGI, but the engine cannot follow its graphics card.
+    Other = 4,
+}
 
 /// The swap chain being limited. A game can have others, such as a launcher's or a tool window's.
 struct Paced {

@@ -1,15 +1,16 @@
 // Measures an FPS limiter with dist/FrameTempoBench.exe and prints JSON. Requires an administrator terminal and RTSS open.
-// node bench.mjs --limiter none|rtss|frametempo|engine|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
+// node bench.mjs --limiter none|rtss|frametempo|frametempo-rtss|engine|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
 //               [--scenario uniform|drift|gpu|step|saturated] [--seed 42]
-// frametempo: opens dist/FrameTempo.exe minimized and lets it tune itself during the warmup, which must be 45 s for it to choose the latency cut.
+// frametempo: opens dist/FrameTempo.exe minimized, or the one in FRAMETEMPO, and it puts its own engine in the game about 5 s after it opens.
+// frametempo-rtss: the same on the RTSS path, which tunes itself during the warmup: it must be 45 s for it to choose the latency cut.
 // engine: puts engine/target/release/FrameTempoEngine64.dll straight in the game, without FrameTempo.exe (cargo build --release --lib --examples in engine).
 //   --then 10=240,15=60 changes the limit that many seconds after the measured part starts, and adds limit_change_worst.
 // PRESENTMON points to the PresentMon 2 console executable and adds the screen_* columns: pace and latency up to the screen, not just up to Windows.
 // framepacer: FRAMEPACER_DIR points to a disposable copy of its folder, whose settings.ini is rewritten.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -20,16 +21,19 @@ const { values: options } = parseArgs({ options: {
 } });
 const game = fileURLToPath(new URL("../../dist/FrameTempoBench.exe", import.meta.url));
 const profilePath = "C:/Program Files (x86)/RivaTuner Statistics Server/Profiles/FrameTempoBench.exe.cfg";
+const settings = join(process.env.APPDATA, "FrameTempo", "engine.txt");
 const fps = Number(options.fps), warmup = Number(options.warmup);
+
+const usesFrameTempo = options.limiter.startsWith("frametempo");
 
 const work = mkdtempSync(join(tmpdir(), "frametempo-bench-"));
 const saved = join(work, "saved.cfg"), hadProfile = existsSync(profilePath);
 if (hadProfile) copyFileSync(profilePath, saved);
-let result, app;
+let result, app, savedSettings;
 try {
   writeFileSync(profilePath, profileText());
   if (options.limiter === "framepacer") await startFramepacer();
-  if (options.limiter === "frametempo") await startFrameTempo();
+  if (usesFrameTempo) await startFrameTempo();
   if (options.limiter === "engine") startEngine();
   const log = join(work, "frames.csv"), screenLog = join(work, "screen.csv");
   const monitor = process.env.PRESENTMON && spawn(process.env.PRESENTMON, ["--process_name", "FrameTempoBench.exe", "--output_file", screenLog, "--v1_metrics", "--qpc_time",
@@ -51,6 +55,7 @@ try {
   }
 } finally {
   app?.kill();
+  if (usesFrameTempo) savedSettings ? writeFileSync(settings, savedSettings) : rmSync(settings, { force: true });
   if (options.limiter === "framepacer") spawnSync("taskkill", ["/IM", "framepacer.exe", "/F"]);
   if (hadProfile) copyFileSync(saved, profilePath); else rmSync(profilePath, { force: true });
   rmSync(work, { recursive: true, force: true });
@@ -66,7 +71,11 @@ async function startFramepacer() {
 }
 
 async function startFrameTempo() {
-  const path = fileURLToPath(new URL("../../dist/FrameTempo.exe", import.meta.url));
+  const path = process.env.FRAMETEMPO ?? fileURLToPath(new URL("../../dist/FrameTempo.exe", import.meta.url));
+  // The benchmark is a program FrameTempo knows nothing about, so its limiter is chosen here as the player would in the menu.
+  savedSettings = existsSync(settings) ? readFileSync(settings) : undefined;
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, `frametempobench.exe|${options.limiter === "frametempo-rtss" ? "rtss" : "confirmed"}|rtss|${game}\n`);
   app = spawn("powershell", ["-NoProfile", "-Command", `(Start-Process '${path}' -WindowStyle Minimized -PassThru).Id`], { stdio: ["ignore", "pipe", "ignore"] });
   const pid = Number(await new Promise(resolve => app.stdout.once("data", data => resolve(String(data).trim()))));
   app = { kill: () => process.kill(pid) };
@@ -81,7 +90,7 @@ function startEngine() {
 }
 
 function profileText() {
-  if (options.limiter === "frametempo") options.profile = "SyncLimiter=1,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100";
+  if (usesFrameTempo) options.profile = "SyncLimiter=1,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100";
   // The engine takes its games off RTSS, whose hook would come between the wait and Windows.
   else if (options.limiter !== "rtss") return "[Hooking]\r\nEnableHooking=0\r\n";
   const extra = options.profile.split(",").filter(Boolean).join("\r\n");

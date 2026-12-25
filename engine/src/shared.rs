@@ -16,7 +16,7 @@ pub struct Shared {
     pub version: AtomicU32,
     /// The bits of an `f64` in nanoseconds per frame, or 0 for no limit. The only field FrameTempo writes.
     pub period: AtomicU64,
-    /// The FPS source: 0 before the first frame, then an `Api`.
+    /// The FPS source: 0 before the first frame, then the number of a graphics API.
     pub api: AtomicU32,
     /// How many frames the engine has seen; also the next position in `intervals_us`.
     pub frames: AtomicU32,
@@ -28,16 +28,6 @@ pub struct Shared {
     pub reserve_us: AtomicU32,
     /// The time between two frames leaving the game.
     pub intervals_us: [AtomicU32; INTERVALS],
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u32)]
-pub enum Api {
-    D3D11 = 1,
-    D3D12 = 2,
-    Vulkan = 3,
-    /// Presents through DXGI, but the engine cannot follow its graphics card.
-    Other = 4,
 }
 
 pub fn mapping_name(process_id: u32) -> String {

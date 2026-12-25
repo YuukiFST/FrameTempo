@@ -1,25 +1,46 @@
 //! FrameTempo's own limiter inside a game: puts it there and talks to it through shared memory.
 //! Callers only attach to games `anticheat` cleared.
 
-use crate::win::{Error, Result, wide};
+use crate::win::{Error, Handle, Result, wide};
 use shared::{INTERVALS, MAGIC, Shared, VERSION, mapping_name};
-use std::path::Path;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, FARPROC};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{
     FILE_MAP_READ, FILE_MAP_WRITE, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile, VirtualAllocEx, VirtualFreeEx,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateRemoteThread, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_WRITE, WaitForSingleObject,
+    CreateRemoteThread, LPTHREAD_START_ROUTINE, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_WRITE, WaitForSingleObject,
 };
 
 #[path = "../engine/src/shared.rs"]
 mod shared;
 
-pub const LIBRARY: &str = "FrameTempoEngine64.dll";
+/// The library sits beside the program.
+pub fn library() -> PathBuf {
+    std::env::current_exe().unwrap_or_default().with_file_name("FrameTempoEngine64.dll")
+}
+
+/// Whether the file is a program the engine can enter. An unreadable one is not.
+pub fn is_64_bit(executable: &Path) -> bool {
+    const HEADER_POSITION: u64 = 0x3C;
+    const X64: u16 = 0x8664;
+    let machine = || -> std::io::Result<u16> {
+        let mut file = std::fs::File::open(executable)?;
+        let (mut position, mut machine) = ([0; 4], [0; 2]);
+        file.seek(SeekFrom::Start(HEADER_POSITION))?;
+        file.read_exact(&mut position)?;
+        // After the "PE\0\0" signature.
+        file.seek(SeekFrom::Start(u64::from(u32::from_le_bytes(position)) + 4))?;
+        file.read_exact(&mut machine)?;
+        Ok(u16::from_le_bytes(machine))
+    };
+    machine().is_ok_and(|machine| machine == X64)
+}
 
 /// The engine of one open game.
 pub struct Engine {
@@ -31,8 +52,6 @@ pub struct EngineStats {
     pub frames: u32,
     /// Zero until the first limited frame.
     pub latency_ms: f64,
-    /// The time the engine sets aside for each frame.
-    pub reserve_ms: f64,
     /// The time between the last frames, oldest to newest, in milliseconds.
     pub intervals_ms: Vec<f64>,
 }
@@ -77,7 +96,7 @@ impl Engine {
             if remote.is_null() || WriteProcessMemory(process.0, remote, path.as_ptr().cast(), size, null_mut()) == 0 {
                 return Err(Error::last_os("Could not reach the game"));
             }
-            let thread = CreateRemoteThread(process.0, null(), 0, std::mem::transmute::<windows_sys::Win32::Foundation::FARPROC, _>(load), remote, 0, null_mut());
+            let thread = CreateRemoteThread(process.0, null(), 0, std::mem::transmute::<FARPROC, LPTHREAD_START_ROUTINE>(load), remote, 0, null_mut());
             if thread.is_null() {
                 return Err(Error::last_os("Could not start the engine in the game"));
             }
@@ -102,7 +121,7 @@ impl Engine {
         let frames = shared.frames.load(Ordering::Acquire);
         let seen = (frames as usize).min(INTERVALS);
         let intervals_ms = (0..seen).map(|i| ms(&shared.intervals_us[(frames as usize - seen + i) % INTERVALS])).filter(|&ms| ms > 0.0).collect();
-        EngineStats { frames, latency_ms: ms(&shared.latency_us), reserve_ms: ms(&shared.reserve_us), intervals_ms }
+        EngineStats { frames, latency_ms: ms(&shared.latency_us), intervals_ms }
     }
 
     fn shared(&self) -> &Shared {
@@ -115,14 +134,5 @@ impl Drop for Engine {
     fn drop(&mut self) {
         // SAFETY: mapped by `open`, and no reference to it is left.
         unsafe { UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.shared.cast_mut().cast() }) };
-    }
-}
-
-struct Handle(HANDLE);
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: only open handles are wrapped.
-        unsafe { CloseHandle(self.0) };
     }
 }

@@ -1,9 +1,9 @@
 //! Looks at the open game and at the services and programs running on the PC, with the least access that answers each question.
 
 use super::{Verdict, signatures};
-use crate::win::from_wide;
+use crate::win::{Handle, from_wide};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_BAD_LENGTH, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{ERROR_BAD_LENGTH, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE,
@@ -23,15 +23,6 @@ const LONGEST_PATH: usize = 32_768;
 const SNAPSHOT_ATTEMPTS: usize = 5;
 /// The most `EnumServicesStatusExW` accepts, in bytes.
 const SERVICES_BUFFER: usize = 256 * 1024;
-
-struct Handle(HANDLE);
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: the handle is valid and has no other owner.
-        unsafe { CloseHandle(self.0) };
-    }
-}
 
 pub fn inspect(process_id: u32, executable_path: &str) -> Verdict {
     judge(process_id, executable_path).unwrap_or(Verdict::Doubt("Windows won't let its process be checked"))

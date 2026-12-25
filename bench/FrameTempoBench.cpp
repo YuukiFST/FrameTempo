@@ -58,8 +58,9 @@ static double PrivateMb() {
 // RTSS gets into every game, even without limiting, so framepacer takes precedence when present.
 static const wchar_t* LimiterName() {
     if (GetModuleHandleW(L"framepacer.dll")) return L"framepacer";
+    if (GetModuleHandleW(L"FrameTempoEngine64.dll")) return L"FrameTempo engine";
     if (!GetModuleHandleW(L"RTSSHooks64.dll")) return L"None detected";
-    return FindWindowW(nullptr, L"FrameTempo") ? L"FrameTempo" : L"RTSS";
+    return FindWindowW(nullptr, L"FrameTempo") ? L"FrameTempo on RTSS" : L"RTSS";
 }
 
 static const wchar_t* LoadName() {

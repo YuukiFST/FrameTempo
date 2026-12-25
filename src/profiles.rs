@@ -130,6 +130,13 @@ impl Profiles {
         Ok(())
     }
 
+    /// Whether RTSS enters the game the next time it opens. An open game does not notice the change.
+    pub fn let_rtss_in(&self, game: &str, is_allowed: bool) -> Result<()> {
+        self.write_in(game, "Hooking", "EnableHooking", Some(is_allowed.into()))?;
+        self.notify_rtss();
+        Ok(())
+    }
+
     /// Returns the content of the deleted profile, for `restore`.
     pub fn delete(&self, game: &str) -> Result<Vec<u8>> {
         let backup = fs::read(self.path_of(game)).map_err(|e| Error(format!("Could not read the profile: {e}")))?;
@@ -151,7 +158,11 @@ impl Profiles {
     }
 
     fn write_key(&self, game: &str, key: &str, value: Option<i32>) -> Result<()> {
-        let (section, key, path) = (wide("Framerate"), wide(key), self.wide_path(game));
+        self.write_in(game, "Framerate", key, value)
+    }
+
+    fn write_in(&self, game: &str, section: &str, key: &str, value: Option<i32>) -> Result<()> {
+        let (section, key, path) = (wide(section), wide(key), self.wide_path(game));
         let value = value.map(|v| wide(&v.to_string()));
         // SAFETY: the texts end in zero and live until the call ends; a null value deletes the key.
         let written = unsafe { WritePrivateProfileStringW(section.as_ptr(), key.as_ptr(), value.as_ref().map_or(null(), |v| v.as_ptr()), path.as_ptr()) };

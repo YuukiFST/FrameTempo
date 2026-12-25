@@ -2,8 +2,7 @@
 
 use crate::d3d11::D3D11Timeline;
 use crate::gpu::Timeline;
-use crate::present::pace;
-use crate::shared::Api;
+use crate::present::{Api, pace};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::HMODULE;
