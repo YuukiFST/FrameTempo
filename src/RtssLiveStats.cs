@@ -7,8 +7,10 @@ using System.Text;
 
 namespace FrameTempo;
 
+/// <param name="EntryOffset">Posição do jogo na memória compartilhada.</param>
+/// <param name="WorkMs">Trabalho do jogo no último quadro; null quando o driver não informa.</param>
 /// <param name="FrametimesMs">Do quadro mais antigo ao mais recente.</param>
-internal sealed record LiveGame(string Executable, uint ProcessId, double Fps, double[] FrametimesMs);
+internal sealed record LiveGame(string Executable, uint ProcessId, long EntryOffset, double Fps, double? WorkMs, double[] FrametimesMs);
 
 /// <summary>Lê a memória compartilhada do RTSS (RTSSSharedMemory.h do SDK, formato v2.5 em diante).</summary>
 internal static class RtssLiveStats
@@ -19,6 +21,7 @@ internal static class RtssLiveStats
     private const int Time0Offset = 268, Time1Offset = 272, FramesOffset = 276;
     private const int FrametimesOffset = 924, FrametimeCount = 1024, FrametimePositionOffset = 5020;
     private const int StaleAfterMs = 2500;
+    private static MemoryMappedViewAccessor? _view;
     private static readonly uint OwnProcessId = (uint)Process.GetCurrentProcess().Id;
 
     /// <returns>Os programas 3D que apresentaram quadros há pouco; vazio com o RTSS fechado.</returns>
@@ -27,8 +30,10 @@ internal static class RtssLiveStats
         var games = new List<LiveGame>();
         try
         {
-            using var mapping = MemoryMappedFile.OpenExisting("RTSSSharedMemoryV2", MemoryMappedFileRights.Read);
-            using var view = mapping.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+            // Mapear de novo a cada leitura custaria uma falta de página por programa.
+            _view ??= MemoryMappedFile.OpenExisting("RTSSSharedMemoryV2", MemoryMappedFileRights.Read)
+                .CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+            var view = _view;
             if (view.ReadUInt32(0) != Signature || view.ReadUInt32(4) < MinimumVersion) return games;
             var entrySize = view.ReadUInt32(8);
             var firstEntry = view.ReadUInt32(12);
@@ -67,6 +72,6 @@ internal static class RtssLiveStats
         }
 
         var fps = 1000.0 * view.ReadUInt32(entry + FramesOffset) / elapsed;
-        return new LiveGame(Path.GetFileName(path), processId, fps, frametimes.ToArray());
+        return new LiveGame(Path.GetFileName(path), processId, entry, fps, FrameWorkProbe.ReadWorkMs(view, entry), frametimes.ToArray());
     }
 }

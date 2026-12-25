@@ -7,40 +7,61 @@ Limita o FPS de cada jogo que você escolher, inclusive dos jogos com anticheat 
 1. Instale o [RivaTuner Statistics Server](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/).
 2. Compile (veja abaixo), abra `dist\FrameTempo.exe` e aceite o pedido de administrador (os perfis do RTSS ficam em `Program Files`).
 3. Clique em **Add game…** e escolha o `.exe`, ou abra o jogo e use **Running now**.
-4. Escolha o limite.
+4. Escolha o limite e jogue.
 
 O limite é aplicado na hora e continua valendo com o FrameTempo fechado, desde que o RTSS esteja aberto.
 
 ## Latência
 
-O modo **Precise** entrega cada quadro no instante exato.
-**Latency cut** move parte da espera para antes de o jogo ler o mouse, o que reduz a latência sem perder precisão.
-Com o jogo rodando numa cena pesada, clique em **Auto-tune**: ele mede a folga do jogo por 5 segundos e escolhe o valor.
-Se aparecer "Below the limit", diminua o corte.
+O modo **Precise** entrega cada quadro no instante exato e reduz a latência sozinho, movendo parte da espera para antes de o jogo ler o mouse.
+O FrameTempo lê do RTSS quanto o jogo trabalha em cada quadro e ajusta essa parte enquanto está aberto, mesmo minimizado; com ele fechado, vale o último ajuste.
+
+- **Primeiro ajuste:** acontece uns 5 segundos depois de o jogo ganhar foco e custa um quadro de uns 40 ms, porque o RTSS relê o perfil.
+  Depois disso, durante o jogo ele só muda se a cena pesar e os quadros atrasarem; o resto é gravado ao sair do jogo ou num carregamento.
+- **Só com placa NVIDIA:** nas outras o RTSS não recebe o tempo de trabalho, e o Precise limita sem reduzir a latência.
 
 ## Comparar limitadores
 
-Abra `dist\FrameTempoBench.exe`: ele roda como um jogo e mostra FPS, gráfico, erro de ritmo e latência ao vivo.
-Esc sai e F11 alterna a tela cheia, que o framepacer exige para detectar o programa.
+Abra `dist\FrameTempoBench.exe`: ele roda como um jogo e mostra ritmo, latência, gráficos e o limitador detectado.
+As teclas 1 a 4 trocam a carga e F11 alterna a tela cheia, que o framepacer exige para detectar o programa.
 
-Mediana de 5 rodadas intercaladas, Ryzen 5 5500 e RTX 3060, com 1,5 a 3 ms de trabalho por quadro:
+Mediana de 3 rodadas intercaladas, Ryzen 5 5500 e RTX 3060.
+O FrameTempo se ajustou sozinho; o RTSS usa as esperas de fábrica.
+"Atrasados" são os quadros que saem mais de 0,5 ms depois da hora.
 
-| Limite | Limitador | Erro de ritmo p50 | Erro de ritmo p99 | Latência média | Latência p99 | CPU do jogo |
-|---|---|---|---|---|---|---|
-| 60 | FrameTempo, corte de 81% | 0,5 us | 2,9 us | 3,1 ms | 3,1 ms | 26% |
-| 60 | framepacer | 0,7 us | 2,7 us | 16,6 ms | 16,6 ms | 24% |
-| 60 | RTSS padrão | 406,9 us | 1277,1 us | 2,2 ms | 3,0 ms | 44% |
-| 144 | FrameTempo, corte de 54% | 0,5 us | 3,2 us | 3,2 ms | 3,2 ms | 48% |
-| 144 | framepacer | 0,6 us | 2,9 us | 6,9 ms | 6,9 ms | 40% |
-| 144 | RTSS padrão | 437,0 us | 1321,7 us | 2,3 ms | 3,0 ms | 65% |
-| 280 | FrameTempo, corte de 13% | 0,4 us | 2,5 us | 3,1 ms | 3,1 ms | 95% |
-| 280 | framepacer | 0,4 us | 17,9 us | 3,5 ms | 3,6 ms | 90% |
-| 280 | RTSS padrão | 421,0 us | 1354,7 us | 2,3 ms | 3,0 ms | 111% |
+| Carga | Limite | Limitador | Erro de ritmo p99 | Atrasados | Latência média | Latência p99 | CPU do jogo |
+|---|---|---|---|---|---|---|---|
+| Regular | 60 | **FrameTempo** | 0,003 ms | 0% | 3,5 ms | 3,5 ms | 22% |
+| | | framepacer | 0,003 ms | 0% | 16,6 ms | 16,6 ms | 17% |
+| | | RTSS front edge | 0,003 ms | 0% | 16,6 ms | 16,6 ms | 40% |
+| | | RTSS async | 1,3 ms | 22% | 2,3 ms | 3,0 ms | 41% |
+| Regular | 144 | **FrameTempo** | 0,003 ms | 0% | 3,4 ms | 3,4 ms | 42% |
+| | | framepacer | 0,002 ms | 0% | 6,9 ms | 6,9 ms | 46% |
+| | | RTSS front edge | 0,003 ms | 0% | 6,9 ms | 6,9 ms | 62% |
+| | | RTSS async | 1,3 ms | 22% | 2,3 ms | 3,0 ms | 65% |
+| Regular | 280 | **FrameTempo** | 0,003 ms | 0% | 3,4 ms | 3,4 ms | 95% |
+| | | framepacer | 0,015 ms | 0% | 3,5 ms | 3,6 ms | 83% |
+| | | RTSS front edge | 0,001 ms | 0% | 3,5 ms | 3,5 ms | 101% |
+| | | RTSS async | 1,4 ms | 22% | 2,3 ms | 3,0 ms | 106% |
+| Variável, com picos | 144 | **FrameTempo** | 1,2 ms | 0,49% | 4,0 ms | 4,0 ms | 58% |
+| | | framepacer | 0,003 ms | 0,14% | 6,9 ms | 6,9 ms | 36% |
+| | | RTSS front edge | 0,003 ms | 0,07% | 6,9 ms | 6,9 ms | 68% |
+| | | RTSS async | 3,2 ms | 0,83% | 2,3 ms | 3,6 ms | 68% |
+| Placa de vídeo | 144 | **FrameTempo** | 0,006 ms | 0% | 1,6 ms | 1,6 ms | 40% |
+| | | framepacer | 0,002 ms | 0% | 6,9 ms | 6,9 ms | 18% |
+| | | RTSS front edge | 0,003 ms | 0% | 6,9 ms | 6,9 ms | 45% |
+| | | RTSS async | 0,6 ms | 3,4% | 1,0 ms | 1,6 ms | 50% |
 
+O back edge e o Reflex do RTSS ficaram praticamente iguais ao async, então não estão na tabela.
 A latência vai da leitura do input até a entrega do quadro ao Windows; não inclui o monitor.
-Onde o FrameTempo perde: o RTSS padrão tem latência média menor, porque entrega cada quadro assim que fica pronto, fora do ritmo; e o framepacer gasta um pouco menos de CPU a 144 e 280 FPS.
-Os cortes da tabela são justos para esta carga; num jogo real, use o que o Auto-tune escolher.
 
+Onde o FrameTempo perde:
+
+- **Latência do async, back edge e Reflex:** é menor porque eles entregam cada quadro assim que fica pronto, fora do ritmo. Manter o ritmo exige esperar o quadro mais lento.
+- **Picos de carga:** quem segura o quadro inteiro, como o framepacer, absorve picos que o FrameTempo deixa passar, ao custo de mais latência.
+- **CPU do jogo:** o framepacer costuma gastar menos.
+
+`.perf/measure/compare.mjs` refaz a tabela.
 `node .perf/bin/ratchet.mjs measure` e depois `check`, num terminal de administrador, acusam qualquer piora.
 
 ## Compilar

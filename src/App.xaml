@@ -11,8 +11,16 @@
     <SolidColorBrush x:Key="Foreground" Color="#ECEDEE" />
     <SolidColorBrush x:Key="Muted" Color="#9A9FA8" />
     <SolidColorBrush x:Key="Accent" Color="#4CC38A" />
-    <SolidColorBrush x:Key="Warning" Color="#F1B45B" />
     <SolidColorBrush x:Key="Danger" Color="#FF8080" />
+
+    <Style x:Key="ReadoutLabel" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource Muted}" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style x:Key="ReadoutValue" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="26" />
+      <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+    </Style>
 
     <Style x:Key="FocusRing">
       <Setter Property="Control.Template">
@@ -39,6 +47,9 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Surface" Property="Background" Value="{StaticResource ControlHover}" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Surface" Property="Opacity" Value="0.75" />
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Opacity" Value="0.45" />
@@ -148,46 +159,6 @@
                 <Setter TargetName="Surface" Property="Background" Value="{StaticResource ControlHover}" />
               </Trigger>
             </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="TrackSide" TargetType="RepeatButton">
-      <Setter Property="Focusable" Value="False" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RepeatButton">
-            <Border Background="Transparent">
-              <Border Background="{TemplateBinding Background}" Height="4" CornerRadius="2" />
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-    <Style TargetType="Slider">
-      <Setter Property="Height" Value="32" />
-      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Slider">
-            <Track x:Name="PART_Track">
-              <Track.DecreaseRepeatButton>
-                <RepeatButton Style="{StaticResource TrackSide}" Background="{StaticResource Accent}" Command="Slider.DecreaseLarge" />
-              </Track.DecreaseRepeatButton>
-              <Track.IncreaseRepeatButton>
-                <RepeatButton Style="{StaticResource TrackSide}" Background="{StaticResource Border}" Command="Slider.IncreaseLarge" />
-              </Track.IncreaseRepeatButton>
-              <Track.Thumb>
-                <Thumb>
-                  <Thumb.Template>
-                    <ControlTemplate TargetType="Thumb">
-                      <Ellipse Width="16" Height="16" Fill="{StaticResource Foreground}" />
-                    </ControlTemplate>
-                  </Thumb.Template>
-                </Thumb>
-              </Track.Thumb>
-            </Track>
           </ControlTemplate>
         </Setter.Value>
       </Setter>

@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -18,12 +17,13 @@ namespace FrameTempo;
 
 public partial class MainWindow : Window
 {
+    private const string Missing = "\u2013";
     private const double MinimumFps = 1, MaximumFps = 1000;
     private const string RtssDownloadPage = "https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/";
 
     private static readonly (LimiterMode Mode, string Label, string Description)[] ModeOptions =
     {
-        (LimiterMode.FrontEdgeSync, "Precise", "Every frame leaves exactly on time. Best choice for most games."),
+        (LimiterMode.FrontEdgeSync, "Precise", "Every frame leaves exactly on time. Latency adjusts by itself while you play."),
         (LimiterMode.Async, "Async", "Lowest latency, but frames leave at uneven times. RTSS default."),
         (LimiterMode.BackEdgeSync, "Back edge sync", "Similar to Async. Try it when Precise does not work well in a game."),
         (LimiterMode.Reflex, "NVIDIA Reflex", "Limits through Reflex. Requires an NVIDIA card and a supported game."),
@@ -32,9 +32,7 @@ public partial class MainWindow : Window
     private readonly RememberedLimits _remembered = new();
     private static readonly TimeSpan LiveInterval = TimeSpan.FromMilliseconds(200), WaitingInterval = TimeSpan.FromSeconds(1);
     private readonly DispatcherTimer _liveTimer = new() { Interval = WaitingInterval };
-    private readonly DispatcherTimer _latencyCommit = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly double _refreshRate = ReadRefreshRate();
-    private Action? _restoreAfterTuning;
     private RtssProfiles? _profiles;
     private Action? _noticeAction;
 
@@ -47,13 +45,7 @@ public partial class MainWindow : Window
         Loaded += (_, _) => Connect();
         Activated += (_, _) => ReloadGames();
         _liveTimer.Tick += (_, _) => ShowLiveStats();
-        _latencyCommit.Tick += (_, _) => CommitLatencyCut();
         StateChanged += (_, _) => _liveTimer.IsEnabled = _profiles is not null && WindowState != WindowState.Minimized;
-        Closing += (_, _) =>
-        {
-            CommitLatencyCut();
-            _restoreAfterTuning?.Invoke();
-        };
     }
 
     private GameListItem? Selected => Games.SelectedItem as GameListItem;
@@ -76,6 +68,7 @@ public partial class MainWindow : Window
         if (!RtssInstallation.IsRunning()) installation.Start();
         WarnAboutFramepacer();
         _liveTimer.Start();
+        new AutoTuner(SettingsOf, ApplyLatencyCut).Start();
     }
 
     private void WarnAboutFramepacer()
@@ -89,8 +82,7 @@ public partial class MainWindow : Window
     /// <summary>Relê os perfis do disco, já que o próprio RTSS também pode alterá-los.</summary>
     private void ReloadGames(string? select = null)
     {
-        if (_profiles is null || _restoreAfterTuning is not null) return;
-        CommitLatencyCut();
+        if (_profiles is null) return;
         select ??= Selected?.Game;
         var items = new[] { RtssProfiles.Global }.Concat(_profiles.ListGames())
             .Select(game => new GameListItem(game, _profiles.Read(game)))
@@ -111,10 +103,8 @@ public partial class MainWindow : Window
     private void OnGameSelected(object sender, SelectionChangedEventArgs e)
     {
         Editor.Visibility = Selected is null ? Visibility.Hidden : Visibility.Visible;
-        _latencyCommit.Stop();
         if (Selected is not { } item) return;
         GameTitle.Text = item.Title;
-        GlobalHint.Visibility = item.IsGlobal ? Visibility.Visible : Visibility.Collapsed;
         RemoveGame.Visibility = item.IsGlobal ? Visibility.Collapsed : Visibility.Visible;
         ShowSettings(item);
         ShowLiveStats();
@@ -130,9 +120,8 @@ public partial class MainWindow : Window
         foreach (RadioButton option in Modes.Children)
             option.IsChecked = (LimiterMode)option.Tag == item.Settings.Mode;
         ModeDescription.Text = ModeOptions.FirstOrDefault(o => o.Mode == item.Settings.Mode).Description;
-        LatencyRow.Visibility = isLimited && item.Settings.Mode == LimiterMode.FrontEdgeSync ? Visibility.Visible : Visibility.Collapsed;
-        LatencyCut.Value = item.Settings.LatencyCut;
-        DescribeLatency(item.Settings);
+        Timeline.Visibility = item.Settings.CanCutLatency ? Visibility.Visible : Visibility.Collapsed;
+        Timeline.Show(item.Settings, null);
     }
 
     private double LastLimitOf(string game) => _remembered.Find(game) ?? _refreshRate;
@@ -148,68 +137,24 @@ public partial class MainWindow : Window
         ShowSettings(item);
     }
 
-    private int ChosenLatencyCut => (int)Math.Round(LatencyCut.Value);
+    private LimitSettings? SettingsOf(string game) => FindItem(game)?.Settings;
 
-    private void DescribeLatency(LimitSettings settings)
-    {
-        LatencyValue.Text = $"{ChosenLatencyCut}%";
-        if (settings.Fps <= 0) return;
-        var remaining = 1 - ChosenLatencyCut / 100.0;
-        LatencyDescription.Text = ChosenLatencyCut == 0
-            ? $"About {settings.TargetMs:0.0} ms from input to frame. Open the game and use Auto-tune to lower it."
-            : $"About {settings.TargetMs * remaining:0.0} ms from input to frame. The game must be able to reach {settings.Fps / remaining:0} FPS without a limit.";
-    }
+    private GameListItem? FindItem(string game) =>
+        Games.ItemsSource.Cast<GameListItem>().FirstOrDefault(item => !item.IsGlobal && SameGame(item.Game, game));
 
-    private void OnLatencyCutMoved(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void ApplyLatencyCut(string game, int latencyCut)
     {
-        if (Selected is not { } item) return;
-        DescribeLatency(item.Settings);
-        _latencyCommit.Stop();
-        if (ChosenLatencyCut != item.Settings.LatencyCut) _latencyCommit.Start();
-    }
-
-    /// <summary>Grava só quando o controle para, porque cada gravação faz o RTSS recarregar o perfil dentro do jogo.</summary>
-    private void CommitLatencyCut()
-    {
-        if (!_latencyCommit.IsEnabled) return;
-        _latencyCommit.Stop();
-        if (Selected is { } item) Apply(item, item.Settings with { LatencyCut = ChosenLatencyCut });
-    }
-
-    private async void OnAutoTune(object sender, RoutedEventArgs e)
-    {
-        if (Selected is not { IsGlobal: false } item) return;
-        _latencyCommit.Stop();
-        var original = item.Settings;
-        var tuned = original;
-        _restoreAfterTuning = () => _profiles!.Write(item.Game, tuned);
-        IsEnabled = false;
-        ShowNotice("Measuring with the limit off for 5 seconds. Keep playing.", "", HideNotice);
-        try
-        {
-            _profiles!.Write(item.Game, original with { Fps = 0 });
-            await Task.Delay(LatencyTuning.Duration);
-            var live = RtssLiveStats.Read().FirstOrDefault(game => SameGame(game.Executable, item.Game));
-            if (live is not null) tuned = original with { LatencyCut = LatencyTuning.Choose(live.FrametimesMs, original.TargetMs) };
-            ShowNotice(live is null ? "The game closed before the measurement ended. Nothing changed."
-                : tuned.LatencyCut == 0 ? $"The game has no spare speed above {FormatFps(original.Fps)} FPS here. Lower the FPS limit to lower latency."
-                : $"Latency cut set to {tuned.LatencyCut}%. Run Auto-tune in a heavy scene for the safest value.", "Got it", HideNotice);
-        }
-        finally
-        {
-            _restoreAfterTuning();
-            _restoreAfterTuning = null;
-            item.Update(tuned);
-            IsEnabled = true;
-            if (Selected == item) ShowSettings(item);
-        }
+        if (FindItem(game) is not { } item) return;
+        _profiles!.WriteLatencyCut(item.Game, latencyCut);
+        item.Update(item.Settings with { LatencyCut = latencyCut });
+        if (Selected == item) ShowLiveStats();
     }
 
     private void OnLimitToggled(object sender, RoutedEventArgs e)
     {
         var isLimited = LimitEnabled.IsChecked == true;
         if (Selected is not { } item || isLimited == item.Settings.Fps > 0) return;
-        Apply(item, item.Settings with { Fps = isLimited ? LastLimitOf(item.Game) : 0 });
+        Apply(item, item.Settings.WithFps(isLimited ? LastLimitOf(item.Game) : 0));
     }
 
     private void OnFpsKeyDown(object sender, KeyEventArgs e)
@@ -228,7 +173,7 @@ public partial class MainWindow : Window
             FpsError.Visibility = Visibility.Visible;
             return;
         }
-        Apply(item, item.Settings with { Fps = fps });
+        Apply(item, item.Settings.WithFps(fps));
     }
 
     private static double? ParseFps(string text)
@@ -249,7 +194,7 @@ public partial class MainWindow : Window
             if (fps == _refreshRate) preset.ToolTip = "Your monitor's refresh rate";
             preset.Click += (_, _) =>
             {
-                if (Selected is { } item) Apply(item, item.Settings with { Fps = fps });
+                if (Selected is { } item) Apply(item, item.Settings.WithFps(fps));
             };
             Presets.Children.Add(preset);
         }
@@ -322,26 +267,38 @@ public partial class MainWindow : Window
     {
         if (Selected is not { } item) return;
         // Programas de desktop também aparecem no RTSS, a poucos FPS; o jogo é o que mais desenha.
-        var running = RtssLiveStats.Read().OrderByDescending(game => game.Fps);
+        var running = RtssLiveStats.Read().OrderByDescending(game => game.Fps).ToList();
+        foreach (GameListItem listed in Games.ItemsSource)
+            listed.MarkRunning(!listed.IsGlobal && running.Any(game => SameGame(game.Executable, listed.Game)));
         var live = running.FirstOrDefault(game => item.IsGlobal ? !IsListed(game) : SameGame(game.Executable, item.Game));
-        AutoTune.IsEnabled = !item.IsGlobal && live is not null;
-        AutoTune.ToolTip = item.IsGlobal ? "Auto-tune works on one game at a time. Add the game to the list." : live is null ? "Start the game first." : null;
         _liveTimer.Interval = live is null ? WaitingInterval : LiveInterval;
-        if (live is null)
-        {
-            LiveFps.Text = item.IsGlobal ? "No other game running" : "Game not running";
-            LiveDetails.Text = "";
-            Graph.Show(Array.Empty<double>(), 0);
-            return;
-        }
-        LiveFps.Text = $"{live.Fps:0} FPS";
-        LiveDetails.Text = live.FrametimesMs.Length == 0 ? "" : $"{live.FrametimesMs.Last():0.0} ms per frame";
-        var isBehind = item.Settings.LatencyCut > 0 && item.Settings.Fps > 0 && live.Fps < item.Settings.Fps * 0.97;
-        if (isBehind) LiveDetails.Text = "Below the limit. Lower the latency cut.";
-        LiveDetails.Foreground = (System.Windows.Media.Brush)FindResource(isBehind ? "Warning" : "Muted");
-        if (item.IsGlobal) LiveDetails.Text = $"{live.Executable}  {LiveDetails.Text}";
-        Graph.Show(live.FrametimesMs, item.Settings.TargetMs);
+
+        GameState.Text = item.IsGlobal
+            ? live is null ? "Applies to every game that is not on the list" : $"Applies to {live.Executable}, running now"
+            : live is null ? "Not running" : "Running";
+        LiveFps.Text = live is null ? Missing : $"{live.Fps:0}";
+        LiveLow.Text = OnePercentLow(live?.FrametimesMs) is { } low ? $"{low:0}" : Missing;
+        LiveLatency.Text = LatencyOf(item.Settings, live) is { } latency ? $"{latency:0.0} ms" : Missing;
+        LiveLate.Text = LateShare(live?.FrametimesMs, item.Settings.TargetMs) is { } late ? $"{late:0.0%}" : Missing;
+        Timeline.Show(item.Settings, live?.WorkMs);
+        Graph.Show(live?.FrametimesMs ?? Array.Empty<double>(), item.Settings.TargetMs);
     }
+
+    private static double? OnePercentLow(double[]? frametimesMs)
+    {
+        if (frametimesMs is not { Length: >= 100 }) return null;
+        return 1000 / frametimesMs.OrderByDescending(ms => ms).Take(frametimesMs.Length / 100).Average();
+    }
+
+    private static double? LateShare(double[]? frametimesMs, double targetMs)
+    {
+        if (targetMs <= 0 || frametimesMs is not { Length: > 0 }) return null;
+        return frametimesMs.Count(ms => ms > targetMs + 0.5) / (double)frametimesMs.Length;
+    }
+
+    /// <summary>Do input até a entrega: no Precise é o tempo reservado ao quadro; nos outros, o próprio trabalho do jogo.</summary>
+    private static double? LatencyOf(LimitSettings settings, LiveGame? live) =>
+        live is null ? null : settings.CanCutLatency ? settings.TargetMs * (1 - settings.LatencyCut / 100.0) : live.WorkMs;
 
     private bool IsListed(LiveGame game) =>
         Games.ItemsSource.Cast<GameListItem>().Any(item => SameGame(item.Game, game.Executable));

@@ -26,6 +26,15 @@ internal sealed class GameListItem : INotifyPropertyChanged
 
     public string Summary => Settings.Fps > 0 ? $"{Settings.Fps:0.###} FPS" : "No limit";
 
+    public bool IsRunning { get; private set; }
+
+    public void MarkRunning(bool isRunning)
+    {
+        if (IsRunning == isRunning) return;
+        IsRunning = isRunning;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsRunning)));
+    }
+
     public void Update(LimitSettings settings)
     {
         Settings = settings;

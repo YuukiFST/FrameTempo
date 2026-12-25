@@ -19,6 +19,15 @@ internal sealed record LimitSettings(double Fps, LimiterMode Mode, int LatencyCu
 {
     public const int MaximumLatencyCut = 90;
     public double TargetMs => Fps > 0 ? 1000 / Fps : 0;
+    public bool CanCutLatency => Fps > 0 && Mode == LimiterMode.FrontEdgeSync;
+
+    /// <summary>Troca o limite mantendo o tempo que o jogo tem para montar o quadro.</summary>
+    public LimitSettings WithFps(double fps)
+    {
+        if (Fps <= 0 || fps <= 0) return this with { Fps = fps };
+        var cut = (int)Math.Floor(100 - (100 - LatencyCut) * fps / Fps);
+        return this with { Fps = fps, LatencyCut = LatencyCut == 0 ? 0 : Math.Max(0, Math.Min(MaximumLatencyCut, cut)) };
+    }
 }
 
 /// <summary>
@@ -90,6 +99,12 @@ internal sealed class RtssProfiles
         if (game != Global && Get("AppDetectionLevel") == 0) Set("AppDetectionLevel", 1);
         _save(game);
         WriteWaitTuning(PathOf(game), settings);
+        NotifyRtss();
+    }
+
+    public void WriteLatencyCut(string game, int cut)
+    {
+        WriteKey(PathOf(game), LatencyCutKey, cut > 0 ? cut : null);
         NotifyRtss();
     }
 

@@ -32,7 +32,11 @@ internal sealed class FrametimeGraph : FrameworkElement
         var height = ActualHeight - 1;
         if (width <= 0 || height <= 0) return;
         drawing.DrawLine(Axis, new Point(0, height), new Point(width, height));
-        if (_frametimes.Length < 2) return;
+        if (_frametimes.Length < 2)
+        {
+            Label(drawing, "Start the game to see its frames here.", -8, height / 2);
+            return;
+        }
 
         // Um engasgo isolado sai pelo topo em vez de achatar o resto da linha.
         var sorted = _frametimes.OrderBy(ms => ms).ToArray();
