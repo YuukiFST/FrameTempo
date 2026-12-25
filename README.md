@@ -125,18 +125,18 @@ Open `FrameTempoBench.exe`: it runs like a game and shows pace, latency, charts 
 Keys 1 to 5 change the load and F11 toggles full screen.
 
 We tested 7 situations, at 165 and 240 FPS, measuring each frame until it reached the screen.
-FrameTempo is on its own engine here. This is how many of them each limiter won, ties included:
+FrameTempo is on its own engine here. This is how many of them each limiter won alone:
 
-| Best result in | FrameTempo | RTSS front edge | RTSS async |
-|---|--:|--:|--:|
-| Smooth motion | 🟢 **7 of 7** | 6 of 7 | 1 of 7 |
-| Fast reaction | 1 of 7 | 0 of 7 | 🟢 **6 of 7** |
-| Low CPU use | 🟢 **6 of 7** | 1 of 7 | 1 of 7 |
+| Best result in | FrameTempo | RTSS front edge | RTSS async | Tied |
+|---|--:|--:|--:|--:|
+| Smooth motion | 🟢 **1** | 0 | 0 | 6 |
+| Fast reaction | 1 | 0 | 🟢 **6** | 0 |
+| Low CPU use | 🟢 **6** | 0 | 0 | 1 |
 
 FrameTempo is at least as smooth as front edge, the steadiest RTSS mode, and reacts faster in every situation.
 Async reacts faster while the PC has room to spare, but its frames come out uneven.
 
-In the tables below lower is better, and 🟢 marks the best result in each row; ties are all marked.
+In the tables below lower is better, and 🟢 marks a result that is better than all the others in its row. A tie for the best has no mark.
 **On RTSS** is FrameTempo in a game with an anticheat.
 
 - **Steady:** every frame takes about the same work.
@@ -150,13 +150,13 @@ How far the time between two frames on the screen strays from the usual, in 99% 
 
 | Load | FPS limit | FrameTempo | On RTSS | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|--:|
-| Steady | 165 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.4 ms |
-| Steady | 240 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.4 ms |
-| Variable, with spikes | 165 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 0.6 ms |
+| Steady | 165 | 0.1 ms | 0.1 ms | 0.1 ms | 1.4 ms |
+| Steady | 240 | 0.1 ms | 0.1 ms | 0.1 ms | 1.4 ms |
+| Variable, with spikes | 165 | 0.1 ms | 0.1 ms | 0.1 ms | 0.6 ms |
 | Variable, with spikes | 240 | 🟢 **0.1 ms** | 1.2 ms | 1.2 ms | 2.0 ms |
-| Graphics card | 165 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.6 ms |
-| Graphics card | 240 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.8 ms |
-| Graphics card at its limit | 240 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** |
+| Graphics card | 165 | 0.1 ms | 0.1 ms | 0.1 ms | 1.6 ms |
+| Graphics card | 240 | 0.1 ms | 0.1 ms | 0.1 ms | 1.8 ms |
+| Graphics card at its limit | 240 | 0.1 ms | 0.1 ms | 0.1 ms | 0.1 ms |
 
 After a spike, the engine recovers the lost time a little on each frame instead of all at once, which is what the 240 FPS row shows.
 Frames that left the game more than 0.5 ms late were about as rare as with front edge: at most 0.7%, only in the variable load.
@@ -190,11 +190,11 @@ CPU time used by the game with the limiter in it, where 100% is one full core.
 |---|--:|--:|--:|--:|--:|
 | Steady | 165 | 🟢 **47%** | 60% | 89% | 92% |
 | Steady | 240 | 🟢 **68%** | 98% | 103% | 106% |
-| Variable, with spikes | 165 | 🟢 **47%** | 🟢 **47%** | 86% | 90% |
+| Variable, with spikes | 165 | 47% | 47% | 86% | 90% |
 | Variable, with spikes | 240 | 🟢 **70%** | 72% | 103% | 106% |
 | Graphics card | 165 | 🟢 **27%** | 33% | 50% | 53% |
 | Graphics card | 240 | 🟢 **45%** | 47% | 103% | 105% |
-| Graphics card at its limit | 240 | 14% | 55% | 🟢 **13%** | 🟢 **13%** |
+| Graphics card at its limit | 240 | 14% | 55% | 13% | 13% |
 
 ### Async and the NVIDIA driver
 
@@ -203,11 +203,11 @@ A separate run at 240 FPS, with the same measures as above:
 | Load | Measure | FrameTempo Async | NVIDIA driver | RTSS async | RTSS front edge |
 |---|---|--:|--:|--:|--:|
 | Steady | Pace | 1.4 ms | 1.4 ms | 1.4 ms | 🟢 **0.1 ms** |
-| Steady | Latency | 🟢 **2.5 ms** | 🟢 **2.5 ms** | 🟢 **2.5 ms** | 4.3 ms |
+| Steady | Latency | 2.5 ms | 2.5 ms | 2.5 ms | 4.3 ms |
 | Steady | CPU | 🟢 **68%** | 90% | 106% | 103% |
-| Graphics card at its limit | Pace | 0.2 ms | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** |
+| Graphics card at its limit | Pace | 0.2 ms | 0.1 ms | 0.1 ms | 0.1 ms |
 | Graphics card at its limit | Latency | 🟢 **11.7 ms** | 38.7 ms | 38.7 ms | 38.7 ms |
-| Graphics card at its limit | CPU | 14% | 🟢 **12%** | 🟢 **13%** | 🟢 **13%** |
+| Graphics card at its limit | CPU | 14% | 12% | 13% | 13% |
 
 FrameTempo Async was improved after this run, which had given it a pace of 1.5 ms and 62% of CPU in the steady load.
 The values shown there come from adding the difference seen in a hidden window, before and after: 0.14 ms less pace error and 6 points more CPU.

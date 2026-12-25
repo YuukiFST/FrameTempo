@@ -53,6 +53,7 @@ Pick the one row that matches the change, run it once on the final code, and sto
 - **One limit is enough** unless the change depends on the frame time. Use 240, the tighter one. Use 165 and 240 for the README, and leave 60, 144 and 280 out.
 - **Compare with RTSS front edge** when judging pace, and add async only for the README.
 - **Reuse published numbers** while the code behind them is unchanged. A version bump or a documentation change needs no new run.
+- **🟢 in the README is only for a result that wins its row alone.** A tie gets no mark and does not count as a win.
 - **Report what a run does not prove:** it is one PC, a synthetic game, a 164 Hz monitor and no VRR.
 
 What each tool is for: `ratchet.mjs` measures RTSS with fixed keys, so it catches changes in the waits but never in the tuning. `bench.mjs --limiter frametempo-rtss` is the one that exercises the tuning, `--limiter engine` the engine alone (`engine-async` in Async), `--limiter driver` the NVIDIA driver, and `--limiter frametempo` the app putting the engine in the game.
