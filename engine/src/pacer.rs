@@ -213,7 +213,15 @@ impl Pacer {
         // A wrong forecast of the card must not stop the game for longer than a frame of its own.
         let latest = returned + period.max(self.queue.interval as i64).min(100 * MS);
         let start = start.min(latest);
-        self.scheduled = if start > returned { self.waiter.before(start) } else { returned };
+        self.scheduled = if start <= returned {
+            returned
+        } else if is_async {
+            // Nothing waits after this one, so an inexact wake would show up in the pace.
+            self.waiter.until(start);
+            start
+        } else {
+            self.waiter.before(start)
+        };
         self.started = now();
         report
     }
