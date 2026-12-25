@@ -212,12 +212,23 @@ impl Pacer {
 
     /// Learns from the frames the card has finished since the last call and returns the latency of the newest.
     fn settle_finished(&mut self) -> Option<i64> {
+        /// Shorter than this is only the time it takes to send a frame.
+        const SENDING: i64 = 500 * US;
         let timeline = self.timeline.as_mut()?;
+        let mut longest_idle = 0;
         while let Some(idle) = timeline.idle_ns() {
             self.queue.adjust(idle);
+            longest_idle = longest_idle.max(idle);
         }
         let mut latency = None;
         for (frame, at) in timeline.finished() {
+            // A game that sends the first part of a frame early hides that the card then waited for the rest.
+            if let Some(pending) = self.pending.iter().find(|pending| pending.frame == frame && frame == self.queue.finished_frame + 1) {
+                let hidden = pending.ready - self.queue.finished_at - longest_idle - SENDING;
+                if hidden > 0 {
+                    self.queue.adjust(hidden);
+                }
+            }
             self.queue.finish(frame, at);
             while let Some(pending) = self.pending.pop_front_if(|pending| pending.frame <= frame) {
                 latency = Some(self.settle(&pending, at));
