@@ -9,6 +9,7 @@
 !/assets/
 !/src/
 !/engine/
+!/examples/
 !/.cargo/
 !/Cargo.toml
 !/Cargo.lock

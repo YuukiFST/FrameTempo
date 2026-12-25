@@ -9,7 +9,7 @@ The window is the list of games itself: each game is a row, and its icon is drag
 - **One row per game:** icon, name and, beside it, the number, which can be edited. **All other games** comes last.
 - **Dragging to the start turns the limit off.** There is no separate switch.
 - **Same scale in every row**, from 30 to 240 or up to the end of scale the limit or the monitor calls for, so limits can be compared.
-- **Footer:** **Add game**, then the mode of the selected game and what limits it: *Precise, own engine* or *Precise, RTSS*. The menu, which right-clicking the row also opens, explains each mode, says why the game is on RTSS, changes the limiter and removes the game.
+- **Footer:** **Add game**, then the mode of the selected game and what limits it: *Precise, own engine*, *Precise, RTSS*, *NVIDIA driver* or *Not limited*. The menu, which right-clicking the row also opens, explains each mode that this PC has, says why the engine is not in the game, changes the limiter and removes the game.
 - **Title bar:** the FPS and latency of the open game.
 - **Ticks on the row:** where the FPS went in the last few seconds. A single tick next to the line means smooth motion.
 
@@ -37,7 +37,7 @@ The colors are at the top of `src/paint.rs`.
 ## Behavior
 
 - **Native Windows controls**, painted by us: the row is a slider, so the arrow keys, Page Up and Page Down work, and Delete removes the game.
-- **On the engine the limit follows the drag; on RTSS it is only written on release** of the mouse or key, since each write costs the game one slow frame.
+- **On the engine the limit follows the drag; on RTSS it is only written on release** of the mouse or key, since each write costs the game one slow frame, and on the driver too, with a notice that an open game has to reopen.
 - **A game that never had a limit starts in Precise**, not in the Async that RTSS uses by default.
 - **No animation, and only what changed is redrawn**, to spare the game's CPU.
 - **Removal is immediate and can be undone**, with no confirmation prompt.

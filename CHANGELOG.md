@@ -2,6 +2,12 @@
 
 🟢 better, 🔴 worse. Measured with the included benchmark on a Ryzen 5 5500 and an RTX 3060.
 
+## Unreleased
+
+- Added: works without RTSS. Games our engine stays out of use the NVIDIA driver's limiter.
+- Added: Async on our own engine.
+- Worse: without RTSS, those games have no latency reduction and apply a new limit when they reopen.
+
 ## 1.3.0 - 2026-12-25
 
 Games without an anticheat, on the new engine. Latency, pace and CPU as in the README:

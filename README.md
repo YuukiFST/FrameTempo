@@ -3,16 +3,19 @@
 # FrameTempo
 
 Limits the FPS of each game you choose, with steady frames and low latency.
-In games without an anticheat it uses its own engine; in the others, the RTSS that anticheats already accept.
+In games without an anticheat it uses its own engine.
+In the others nothing of ours enters: RTSS limits them if you have it, and the NVIDIA driver if you don't.
 
 ## Getting started
 
-1. Install [RivaTuner Statistics Server](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) (RTSS).
-2. Download the zip from [Releases](https://github.com/YuukiFST/FrameTempo/releases/latest), extract it all to one folder, open `FrameTempo.exe` and accept the administrator prompt (the RTSS profiles live in `Program Files`).
-3. Open the game, click **Add game** and pick it. You can also choose the `.exe` of a game that is closed.
-4. Drag the game's icon to the limit, or type the number, and play.
+1. Download the zip from [Releases](https://github.com/YuukiFST/FrameTempo/releases/latest), extract it all to one folder, open `FrameTempo.exe` and accept the administrator prompt.
+2. Open the game, click **Add game** and pick it. You can also choose the `.exe` of a game that is closed.
+3. Drag the game's icon to the limit, or type the number, and play.
 
-The limit applies immediately.
+Nothing else has to be installed.
+[RTSS](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) is optional: it is worth having for games with an anticheat, where it [reacts faster](#engine-rtss-or-nvidia-driver) than the driver, and on AMD and Intel cards.
+
+The limit applies immediately, except on the NVIDIA driver, where it applies when the game reopens.
 Closing FrameTempo does not close the game or remove its limit, but keep it open: it has to be running when a game starts for the engine to enter it.
 While open, FrameTempo uses about 4 MB of memory.
 
@@ -35,21 +38,31 @@ To remove the limit, drag to the start or type `0`.
 The first two rows are general advice, not something measured in the [comparison](#comparing-limiters).
 The gap grows with the refresh rate because what must be left over is time, about 0.15 ms per frame.
 
-### Engine or RTSS
+### Engine, RTSS or NVIDIA driver
 
 The bottom right corner shows what limits the selected game. Click it to see why, or to change it.
 
 | It shows | What it means |
 |---|---|
 | **Precise, own engine** | The game has no known anticheat, so our engine runs inside it: the lowest latency, and the limit changes without a stutter |
-| **Precise, RTSS** | The game has an anticheat, may have one, or can't be checked: only the original RTSS touches it, and nothing of ours enters |
+| **Precise, RTSS** | The game has an anticheat, may have one, or can't be checked, and RTSS is installed: only the original RTSS touches it |
+| **NVIDIA driver** | The same, without RTSS: the limiter that is already in the graphics driver, the *Max Frame Rate* of the NVIDIA Control Panel |
+| **Not limited** | The same, without RTSS or an NVIDIA card: nothing can limit the game from outside |
 
 FrameTempo looks for an anticheat in the game's folder, in its process and in what Steam says about the game, and checks again right before entering.
 
-- **When in doubt it stays on RTSS.** If nothing says whether a game has an anticheat, the menu offers **It has no anticheat…**. Only confirm it for games you are sure about, such as offline ones: an anticheat can ban for a program inside the game.
-- **You can always choose RTSS** in the same menu.
-- **The limiter changes when the game reopens,** because RTSS only decides whether to enter a game when it starts.
-- **The engine needs** a 64-bit game on Direct3D 11, Direct3D 12 or Vulkan. The others stay on RTSS.
+- **When in doubt our engine stays out.** If nothing says whether a game has an anticheat, the menu offers **It has no anticheat…**. Only confirm it for games you are sure about, such as offline ones: an anticheat can ban for a program inside the game.
+- **You can always keep the engine out** of a game in the same menu.
+- **The limiter changes when the game reopens,** because RTSS and the driver only look at a game when it starts.
+- **The engine needs** a 64-bit game on Direct3D 11, Direct3D 12 or Vulkan. The others are limited from outside.
+
+On the NVIDIA driver:
+
+- **The pace is even, but the latency is not reduced.** The driver holds the finished frame, as RTSS front edge does, so the frame waits out its whole time. RTSS with FrameTempo's tuning is faster.
+- **A new limit applies when the game reopens,** and FrameTempo says so if it is open.
+- **Only whole numbers:** 59.94 becomes 60.
+- **There is one mode,** and FrameTempo does not see the game's FPS.
+- **The limit stays** after FrameTempo closes. To undo it, remove the game from the list or set its limit to `0`.
 
 ### Mode
 
@@ -57,13 +70,16 @@ The mode belongs to the selected game. Click its name in the bottom right corner
 
 | Mode | What it does | When to use it |
 |---|---|---|
-| **Precise** (default) | Delivers every frame on time and lowers the latency on its own, also when the graphics card is at its limit. The only mode that uses [our engine](#engine-or-rtss) | Almost always. Start here |
-| **Async** | Delivers each frame as soon as it is ready: the lowest latency while the PC has room to spare, with uneven frames | Competitive games, if you prefer the fastest response over smooth motion |
+| **Precise** (default) | Delivers every frame on time and lowers the latency on its own, also when the graphics card is at its limit. Runs on [our engine](#engine-rtss-or-nvidia-driver) where it may enter | Almost always. Start here |
+| **Async** | Delivers each frame as soon as it is ready: the lowest latency while the PC has room to spare, with uneven frames | Competitive games, if you prefer the fastest response over smooth motion. Runs on our engine too, where it may enter |
 | **Back edge** | Another way for RTSS to time the wait. In our tests it performed almost the same as Async | Only if a game stutters in Precise |
 | **Reflex** | Leaves the wait to the NVIDIA driver. In our tests it was close to Async, except with the card at its limit, where its latency is far lower | Games that support NVIDIA Reflex, on an NVIDIA card, if you want it all the time. Precise already uses it by itself while the card is at its limit |
 
+**Back edge** and **Reflex** belong to RTSS and only appear when it is installed.
+
 How much latency Async saves depends on the game: from 0.9 to 3.2 ms less than Precise in the [comparison](#comparing-limiters).
-With the graphics card at its limit it is the other way around: Async took 38.8 ms and Precise 11.6 ms.
+These numbers are of RTSS's async; the engine's was only tested in hidden windows.
+With the graphics card at its limit it is the other way around: RTSS's async took 38.8 ms and Precise 11.6 ms.
 In RTSS itself, Precise appears as *front edge sync*.
 
 ### All other games
@@ -72,12 +88,13 @@ The last row applies to every game that has no row of its own.
 
 - **Use it** for one limit across everything, such as the monitor's refresh rate.
 - **Leave it off** to limit only the games on the list.
-- **Add the games you play most anyway:** this row always goes through RTSS, with no latency reduction.
+- **Add the games you play most anyway:** this row always goes through RTSS or the NVIDIA driver, with no latency reduction.
 
 ### Removing a game
 
 Select it and press **Delete**, or use the mode menu.
-This deletes the game's RTSS profile, including any other RTSS setting saved in it, and the game goes back to following **All other games**.
+With RTSS, this deletes the game's profile, including any other RTSS setting saved in it.
+The game goes back to following **All other games**.
 **Undo** restores it.
 
 ### Reading the numbers
@@ -218,16 +235,20 @@ bench\build.cmd dist
 ## How it works
 
 A game has one limiter at a time, and FrameTempo picks it before the game starts.
+Without RTSS the list of games lives in `%APPDATA%\FrameTempo\games.txt`. With it the list is RTSS's own profiles, copied to that file so that nothing is lost if you uninstall it.
 
 **On the engine,** it loads `FrameTempoEngine64.dll` into the game, which places itself around the call that sends each frame to the screen.
 The finished frame waits there for its turn, and the rest of the wait comes right after, before the game reads its input.
 The limit comes through shared memory, so changing it costs nothing.
-RTSS is kept out of these games with `EnableHooking=0` in their profile, because its hook would come between the wait and Windows.
-FrameTempo gives them back to RTSS when it closes; if it is ended by force, that happens the next time it opens.
+RTSS is kept out of these games with `EnableHooking=0` in their profile, because its hook would come between the wait and Windows, and the driver with a limit of 0.
+FrameTempo gives them back when it closes; if it is ended by force, that happens the next time it opens.
 The Vulkan part uses [MinHook](https://github.com/TsudaKageyu/minhook).
 
 **On RTSS,** nothing of ours enters the game.
 FrameTempo writes profiles through the `RTSSHooks64.dll` API and the wait keys in the profile file, and reads the FPS from the `RTSSSharedMemoryV2` shared memory, both described in the SDK that ships with RTSS.
 Only the original, signed RTSS DLL enters the game; if an anticheat rejects it, FrameTempo cannot limit that game either.
+
+**On the NVIDIA driver,** nothing of ours enters the game either.
+FrameTempo writes the *Max Frame Rate* setting of the game's driver profile through [NVAPI](https://github.com/NVIDIA/nvapi), the same place the NVIDIA Control Panel uses.
 
 FrameTempo never hides from an anticheat or changes one.
