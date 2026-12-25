@@ -182,8 +182,10 @@ FrameTempo tuned itself; RTSS uses its factory waits.
 RTSS Reflex empties the queue just as FrameTempo does, with the same 11.5 ms, but the rest of the time its pace is close to that of async.
 RTSS back edge was practically equal to async.
 
-`.perf/measure/compare.mjs` collects the numbers again; set `PRESENTMON` to the path of its console executable to measure up to the screen.
+`.perf/measure/compare.mjs` collects the numbers again in about 25 minutes, with two rounds and a third only where they disagree; set `PRESENTMON` to the path of its console executable to measure up to the screen.
 `node .perf/bin/ratchet.mjs measure` and then `check`, in an administrator terminal, flag any regression.
+
+What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Building
 

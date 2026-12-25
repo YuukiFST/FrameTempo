@@ -31,27 +31,6 @@
           ],
           "unit": "%"
         },
-        "cap165.cpu_percent": {
-          "better": "lower",
-          "date": "2026-12-25T19:13:48.797Z",
-          "first": {
-            "date": "2026-12-25T19:13:48.797Z",
-            "median": 61,
-            "noise": 1.4826,
-            "ref": "c867faa-dirty"
-          },
-          "median": 61,
-          "noise": 1.4826,
-          "ref": "c867faa-dirty",
-          "samples": [
-            61,
-            63,
-            61,
-            62,
-            60
-          ],
-          "unit": "%"
-        },
         "cap165.input_to_present_us": {
           "better": "lower",
           "date": "2026-12-25T19:13:48.797Z",
@@ -136,27 +115,6 @@
           ],
           "unit": "%"
         },
-        "cap240.cpu_percent": {
-          "better": "lower",
-          "date": "2026-12-25T19:13:48.797Z",
-          "first": {
-            "date": "2026-12-25T19:13:48.797Z",
-            "median": 99,
-            "noise": 5.9304,
-            "ref": "c867faa-dirty"
-          },
-          "median": 99,
-          "noise": 5.9304,
-          "ref": "c867faa-dirty",
-          "samples": [
-            95,
-            99,
-            106,
-            104,
-            97
-          ],
-          "unit": "%"
-        },
         "cap240.input_to_present_us": {
           "better": "lower",
           "date": "2026-12-25T19:13:48.797Z",
@@ -217,111 +175,6 @@
             2.1,
             1.8,
             1.6
-          ],
-          "unit": "us"
-        },
-        "cap280.cpu_cycles_percent": {
-          "better": "lower",
-          "date": "2026-12-25T07:47:23.694Z",
-          "first": {
-            "date": "2026-12-25T07:47:23.694Z",
-            "median": 100.1,
-            "noise": 0.2965200000000042,
-            "ref": "67b6fdd-dirty"
-          },
-          "median": 100.1,
-          "noise": 0.2965200000000042,
-          "ref": "67b6fdd-dirty",
-          "samples": [
-            99.9,
-            100.3,
-            100.3,
-            99.8,
-            100.1
-          ],
-          "unit": "%"
-        },
-        "cap280.cpu_percent": {
-          "better": "lower",
-          "date": "2026-12-24T22:52:54.509Z",
-          "first": {
-            "date": "2026-12-24T22:52:54.509Z",
-            "median": 93,
-            "noise": 1.4826,
-            "ref": "no-git"
-          },
-          "median": 93,
-          "noise": 1.4826,
-          "ref": "no-git",
-          "samples": [
-            98,
-            94,
-            92,
-            93,
-            91
-          ],
-          "unit": "%"
-        },
-        "cap280.input_to_present_us": {
-          "better": "lower",
-          "date": "2026-12-24T22:52:54.509Z",
-          "first": {
-            "date": "2026-12-24T22:52:54.509Z",
-            "median": 3182,
-            "noise": 0,
-            "ref": "no-git"
-          },
-          "median": 3182,
-          "noise": 0,
-          "ref": "no-git",
-          "samples": [
-            3182,
-            3181,
-            3182,
-            3181,
-            3182
-          ],
-          "unit": "us"
-        },
-        "cap280.pace_error_us_p50": {
-          "better": "lower",
-          "date": "2026-12-24T22:52:54.509Z",
-          "first": {
-            "date": "2026-12-24T22:52:54.509Z",
-            "median": 0.4,
-            "noise": 0,
-            "ref": "no-git"
-          },
-          "median": 0.4,
-          "noise": 0,
-          "ref": "no-git",
-          "samples": [
-            0.4,
-            0.4,
-            0.4,
-            0.5,
-            0.4
-          ],
-          "unit": "us"
-        },
-        "cap280.pace_error_us_p99": {
-          "better": "lower",
-          "date": "2026-12-24T22:52:54.509Z",
-          "first": {
-            "date": "2026-12-24T22:52:54.509Z",
-            "median": 2.4,
-            "noise": 0.29651999999999956,
-            "ref": "no-git"
-          },
-          "median": 2.4,
-          "noise": 0.29651999999999956,
-          "ref": "no-git",
-          "samples": [
-            2.3,
-            2.8,
-            2.2,
-            2.4,
-            3.4
           ],
           "unit": "us"
         },
