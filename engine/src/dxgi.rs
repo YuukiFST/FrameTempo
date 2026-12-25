@@ -1,6 +1,7 @@
 //! Finds the frames that go to the screen through DXGI: Direct3D 10, 11 and 12.
 
 use crate::d3d11::D3D11Timeline;
+use crate::d3d12::D3D12Timeline;
 use crate::gpu::Timeline;
 use crate::present::{Api, pace};
 use std::ffi::c_void;
@@ -8,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_MODE_DESC, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT_TEST, DXGI_SWAP_CHAIN_DESC, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGISwapChain, IDXGISwapChain1};
 use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
@@ -33,7 +35,7 @@ pub fn hook() -> windows::core::Result<()> {
 }
 
 /// Swaps one entry of the table, keeping the previous one first: the game may call it at any moment.
-unsafe fn replace(slot: *mut usize, function: usize, original: &AtomicUsize) -> windows::core::Result<()> {
+pub unsafe fn replace(slot: *mut usize, function: usize, original: &AtomicUsize) -> windows::core::Result<()> {
     unsafe {
         let mut protection = PAGE_PROTECTION_FLAGS(0);
         VirtualProtect(slot.cast(), size_of::<usize>(), PAGE_READWRITE, &mut protection)?;
@@ -95,6 +97,10 @@ fn follow(swap_chain: *mut c_void) -> (Api, Option<Box<dyn Timeline>>) {
     // SAFETY: a query on a live object.
     if let Ok(device) = unsafe { swap_chain.GetDevice::<ID3D11Device>() } {
         return (Api::D3D11, D3D11Timeline::new(&device).map(|timeline| Box::new(timeline) as Box<dyn Timeline>));
+    }
+    // SAFETY: as above.
+    if unsafe { swap_chain.GetDevice::<ID3D12Device>() }.is_ok() {
+        return (Api::D3D12, D3D12Timeline::new(&swap_chain).map(|timeline| Box::new(timeline) as Box<dyn Timeline>));
     }
     (Api::Other, None)
 }
