@@ -12,6 +12,7 @@ Limita o FPS de cada jogo que você escolher, inclusive dos jogos com anticheat 
 4. Escolha o limite e jogue.
 
 O limite é aplicado na hora e continua valendo com o FrameTempo fechado, desde que o RTSS esteja aberto.
+Aberto, o FrameTempo ocupa uns 3 MB de memória.
 
 ## Latência
 
@@ -68,10 +69,12 @@ Onde o FrameTempo perde:
 
 ## Compilar
 
-Requer o SDK do .NET 10 e, para o benchmark, o Visual Studio Build Tools 2022 com C++:
+Requer o [Rust](https://rustup.rs) e o Visual Studio Build Tools 2022 com C++, que o Rust também usa:
 
 ```
-dotnet build src -c Release -o dist
+cargo build --release
+mkdir dist
+copy target\release\FrameTempo.exe dist
 bench\build.cmd dist
 ```
 

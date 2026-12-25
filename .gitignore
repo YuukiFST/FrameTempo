@@ -4,6 +4,12 @@
 !/README.md
 !/assets/
 !/src/
+!/.cargo/
+!/Cargo.toml
+!/Cargo.lock
+!/build.rs
+!/app.rc
+!/app.manifest
 !/bench/
 !/.perf/
 bin/

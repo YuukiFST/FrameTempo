@@ -264,20 +264,20 @@
         },
         "idle.private_mb": {
           "better": "lower",
-          "date": "2026-12-25T01:04:24.252Z",
+          "date": "2026-12-25T01:29:59.625Z",
           "first": {
             "date": "2026-12-24T22:52:54.509Z",
             "median": 114.1,
             "noise": 0,
             "ref": "no-git"
           },
-          "median": 66.7,
-          "noise": 0.14826000000001263,
-          "ref": "b1f9974-dirty",
+          "median": 9.7,
+          "noise": 0,
+          "ref": "4c2b1a5-dirty",
           "samples": [
-            66.6,
-            66.7,
-            68.1
+            9.7,
+            9.8,
+            9.7
           ],
           "unit": "MB"
         }
