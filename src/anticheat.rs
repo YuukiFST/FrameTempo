@@ -3,6 +3,7 @@
 
 mod files;
 mod signatures;
+mod steam;
 
 use files::Install;
 use std::path::Path;
@@ -33,7 +34,15 @@ fn inspect_files(executable_path: &str) -> Verdict {
     let Some(install) = Install::of(Path::new(executable_path)) else {
         return Verdict::Doubt("It has no folder of its own");
     };
-    install.inspect()
+    let folder = install.inspect();
+    if matches!(folder, Verdict::Protected(_)) {
+        return folder;
+    }
+    let store = install.steam.as_ref().map_or(Verdict::Clean, |(folder, steamapps)| steam::inspect(folder, steamapps));
+    if matches!(store, Verdict::Protected(_)) {
+        return store;
+    }
+    if folder == Verdict::Clean { store } else { folder }
 }
 
 /// Links, short names, network shares and characters lost in RTSS's code page would send the search to the wrong folder.
