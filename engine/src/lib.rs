@@ -3,6 +3,7 @@
 
 mod clock;
 mod d3d11;
+mod d3d12;
 mod dxgi;
 mod gpu;
 mod pacer;
