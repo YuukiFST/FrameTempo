@@ -1,26 +1,45 @@
 # Changelog
 
+🟢 better, 🔴 worse. Measured with the included benchmark on a Ryzen 5 5500 and an RTX 3060.
+
 ## 1.2.1 - 2026-12-25
 
-- **Fixed: the FPS could stay below your limit for the whole match.** If you spent the first 30 seconds in a light menu, the latency tuning was made for the menu and left too little time for the match. Every frame ran slightly slow, too little to be noticed. In our test a 165 FPS limit delivered 153.5 and a 240 one delivered 230. Both now hold the limit.
-- **The tuning is now checked for as long as you play**, not only in the first seconds. When the FPS drops 0.5% below the limit it is undone in about a second and measured again for the match, so the latency goes down again: 3.1 ms at both 165 and 240 FPS in our test, against 6.2 and 4.4 ms without it.
-- **Good tunings last longer:** a single hitch, switching windows or changing the limit during a match should no longer throw them away.
-- **Suggested limits for 165 and 240 Hz** monitors in the README, and the comparison redone at 165 and 240 FPS.
+Heavy match after a light menu:
+
+| | Limit | 1.2.0 | 1.2.1 | |
+|---|--:|--:|--:|---|
+| FPS | 165 | 153.5 | 165 | 🟢 +7.5% |
+| FPS | 240 | 230 | 240 | 🟢 +4.3% |
+| Pace error on screen (p99) | 165, 240 | 0.18 ms | 0.06 ms | 🟢 -67% |
+| Latency | 165, 240 | 2.6 ms | 3.1 ms | 🔴 +0.5 ms |
+| Slow frames of about 48 ms, whole session | 165, 240 | 1 | 3 | 🔴 +2 |
 
 ## 1.2.0 - 2026-12-25
 
-- **Much lower latency when the graphics card is at its limit:** frames used to pile up in front of it. FrameTempo now empties that queue through RTSS's Reflex mode, from 38.6 to 11.5 ms in our test, using more CPU while it lasts.
-- **Smoother in games heavy on the graphics card:** the tuning now counts the card's time too. The pace error on the screen fell from about 1.4 to 0.1 ms.
-- **Real latency in the title bar** on NVIDIA cards.
-- **Removed: the experimental latency reduction on AMD and Intel cards**, because it could hurt the pace without anything showing it. Precise keeps its exact pace on them.
+| | Situation | 1.1.0 | 1.2.0 | |
+|---|---|--:|--:|---|
+| Latency to the screen | Graphics card at its limit | 38.6 ms | 11.5 ms | 🟢 -70% |
+| Game CPU | Graphics card at its limit | 13% | 55% | 🔴 +42 points |
+| Pace error on screen (p99) | Graphics card load, 144 FPS | 1.4 ms | 0.1 ms | 🟢 -93% |
+| Latency to Windows | Graphics card load, 144 FPS | 1.8 ms | 3.7 ms | 🔴 +1.9 ms |
+| Game CPU | Graphics card load, 144 FPS | 36% | 29% | 🟢 -7 points |
+| Latency to Windows | AMD and Intel, 144 FPS (simulated) | 3.4 ms | 6.9 ms | 🔴 +3.5 ms, reduction removed: it could hurt the pace |
+
+- Added: real latency in the title bar (NVIDIA).
 
 ## 1.1.0 - 2026-12-25
 
-- **Fixed: the latency tuning could delay frames and lower the FPS** in games with a variable load. It now measures 30 seconds of play before changing anything.
-- **Less CPU** than RTSS front edge at 60 and 144 FPS.
-- **New window:** one row per game, with the limit set by dragging the game's icon or typing a number.
-- **New logo.**
+| | Situation | 1.0.0 | 1.1.0 | |
+|---|---|--:|--:|---|
+| Pace error (p99) | Variable load, 144 FPS | 1.2 ms | 0.007 ms | 🟢 -99% |
+| Late frames | Variable load, 144 FPS | 0.49% | 0.07% | 🟢 -86% |
+| Latency to Windows | Variable load, 144 FPS | 4.0 ms | 6.9 ms | 🔴 +2.9 ms |
+| Latency to Windows | Steady load, 144 FPS | 3.4 ms | 3.2 ms | 🟢 -0.2 ms |
+| Latency to Windows | AMD and Intel, 144 FPS (simulated) | 6.9 ms | 3.4 ms | 🟢 -3.5 ms |
+| FrameTempo memory | Window open | 3 MB | 4 MB | 🔴 +1 MB |
+
+- Added: new window, one row per game. New logo.
 
 ## 1.0.0 - 2026-12-24
 
-- First version: an FPS limit per game, with an exact pace and automatically reduced latency.
+- First version.

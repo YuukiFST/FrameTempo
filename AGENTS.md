@@ -63,9 +63,10 @@ Start new ideas from here. Reopen one with new evidence, or when a different des
 Publish only when the user says so; the tag is part of that yes.
 
 1. Raise the version in `Cargo.toml` and `app.rc`, build, and copy `FrameTempo.exe` to `dist`. Run `bench\build.cmd dist` if `bench/` changed.
-2. Add the version to the top of `CHANGELOG.md`: what the player notices, why it happened and the number before and after. Leave out internal refactors.
+2. Add the version to the top of `CHANGELOG.md` as a table: metric, situation, previous version, this version, 🟢 or 🔴 with the difference.
+   **List what got worse beside what got better**, and use only measured numbers. Something with no number is one line of a few words ("Added: ..."). No paragraphs and no explanations.
 3. Zip the two executables as `dist/FrameTempo-<version>.zip`.
-4. Create the release `v<version>` with the changelog entry, how to update, known limits and the SHA-256 of the zip, following the previous release.
+4. Create the release `v<version>` with that table, one line on how to update, the known limits and the SHA-256 of the zip, following the previous release.
 
 ## Keeping this file true
 
