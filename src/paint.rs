@@ -11,16 +11,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Color(u32);
 
-pub const CANVAS: Color = Color(0x0C0B0A);
-pub const CONTROL: Color = Color(0x181715);
-pub const HOVER: Color = Color(0x24221F);
-pub const SELECTED: Color = Color(0x2F2D2A);
-/// Os riscos do mostrador acima do limite.
-pub const TICK_OFF: Color = Color(0x3D3A36);
+pub const CANVAS: Color = Color(0x0B0B0C);
+/// A barra lateral.
+pub const PANEL: Color = Color(0x121214);
+pub const CONTROL: Color = Color(0x1A1A1D);
+pub const HOVER: Color = Color(0x212124);
+pub const SELECTED: Color = Color(0x2B2B2F);
+/// O anel acima do limite.
+pub const RING: Color = Color(0x252528);
 /// A chave desligada, que precisa se destacar do fundo.
-pub const TRACK: Color = Color(0x6B665F);
-pub const FOREGROUND: Color = Color(0xF2F0EC);
-pub const MUTED: Color = Color(0xAAA49C);
+pub const TRACK: Color = Color(0x65635F);
+pub const FOREGROUND: Color = Color(0xF3F1ED);
+pub const MUTED: Color = Color(0xA6A39D);
 pub const DISABLED: Color = Color(0x5F5B56);
 pub const ACCENT: Color = Color(0xFFB23E);
 pub const ACCENT_HOVER: Color = Color(0xFFC46A);
@@ -115,14 +117,18 @@ impl Theme {
                 font("Segoe UI", 13.0, FW_NORMAL, CLEARTYPE_QUALITY),
                 font("Segoe UI", 14.0, FW_NORMAL, CLEARTYPE_QUALITY),
                 font("Segoe UI", 14.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
+                font(display, 24.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
                 font(display, 22.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                font(display, 32.0, FW_BOLD, ANTIALIASED_QUALITY),
                 font(display, 96.0, FW_BOLD, ANTIALIASED_QUALITY),
                 font(display, 48.0, FW_BOLD, ANTIALIASED_QUALITY),
                 // Traços finos ganhariam bordas coloridas com o ClearType.
                 font("Segoe MDL2 Assets", 16.0, FW_NORMAL, ANTIALIASED_QUALITY),
                 font("Segoe MDL2 Assets", 10.0, FW_NORMAL, ANTIALIASED_QUALITY),
             ] }
+    }
+
+    pub fn pixels(&self, dips: f32) -> i32 {
+        (dips * self.scale).round() as i32
     }
 
     pub fn font(&self, font: Font) -> HFONT {
@@ -252,13 +258,13 @@ impl Painter<'_> {
         }
     }
 
-    /// Uma reta com as pontas redondas.
-    pub fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
-        let ((x1, y1), (x2, y2)) = (self.point(from.0, from.1), self.point(to.0, to.1));
+    /// Um arco de círculo com as pontas redondas, em graus a partir da direita, no sentido do relógio.
+    pub fn arc(&self, center: (f32, f32), radius: f32, (start, sweep): (f32, f32), width: f32, color: Color) {
+        let ((x, y), diameter) = (self.point(center.0 - radius, center.1 - radius), 2.0 * radius * self.theme.scale);
         self.with_pen(color, width, |pen| unsafe {
             GdipSetPenStartCap(pen, LineCapRound);
             GdipSetPenEndCap(pen, LineCapRound);
-            GdipDrawLine(self.graphics, pen, x1, y1, x2, y2);
+            GdipDrawArc(self.graphics, pen, x, y, diameter, diameter, start, sweep);
         });
     }
 
@@ -268,11 +274,6 @@ impl Painter<'_> {
             GdipFlush(self.graphics, FlushIntentionFlush);
             DrawIconEx(self.dc, area.left, area.top, icon, area.right - area.left, area.bottom - area.top, 0, null_mut(), DI_NORMAL);
         }
-    }
-
-    /// Apaga em parte o que já foi desenhado, deixando a cor do fundo passar.
-    pub fn veil(&self, area: Rect, color: Color, opacity: u8) {
-        self.with_round_path(area, 0.5, |path| self.fill_path(path, u32::from(opacity) << 24 | color.0));
     }
 
     fn fill_path(&self, path: *mut GpPath, argb: u32) {

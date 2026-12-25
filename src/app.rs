@@ -2,9 +2,9 @@
 
 use crate::controls::Controls;
 use crate::dial::DialRange;
-use crate::icons::Icons;
+use crate::icons::{Icons, load_logo};
 use crate::installation::Installation;
-use crate::layout::{Content, ICON, Layout};
+use crate::layout::{Content, ICON, LOGO, Layout};
 use crate::live::{LiveGame, SharedMemory};
 use crate::paint::{Theme, invalidate};
 use crate::profiles::{GLOBAL, Profiles};
@@ -16,6 +16,7 @@ use std::rc::Rc;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
+mod latency;
 mod turning;
 
 const MINIMUM_FPS: f64 = 1.0;
@@ -88,6 +89,7 @@ pub struct App {
     refresh_rate: f64,
     games: Vec<Game>,
     icons: Icons,
+    logo: HICON,
     dial_range: DialRange,
     /// O limite enquanto o mostrador gira: cada gravação custa um quadro lento ao jogo, então só a última conta.
     turning: Option<f64>,
@@ -102,8 +104,9 @@ pub struct App {
 impl App {
     pub fn new(window: HWND, controls: Controls, theme: Rc<Theme>, refresh_rate: f64) -> Self {
         Self {
-            icons: Icons::new(icon_pixels(&theme)),
-            dial_range: DialRange::for_refresh_rate(refresh_rate),
+            logo: load_logo(theme.pixels(LOGO)),
+            icons: Icons::new(theme.pixels(ICON)),
+            dial_range: DialRange::reaching(refresh_rate),
             turning: None,
             window,
             controls,
@@ -134,6 +137,7 @@ impl App {
         }
         installation.start_if_closed();
         self.reload(GLOBAL);
+        self.drop_harmful_cuts();
         if crate::win::is_process_running("framepacer.exe") {
             self.show_notice("Close framepacer. Two limiters in the same game interfere with each other.", NoticeAction::Dismiss);
         }
@@ -153,6 +157,10 @@ impl App {
 
     pub fn games(&self) -> &[Game] {
         &self.games
+    }
+
+    pub fn logo(&self) -> HICON {
+        self.logo
     }
 
     pub fn icon_of(&self, game: &Game) -> Option<HICON> {
@@ -205,8 +213,6 @@ impl App {
     pub fn hover_row(&mut self, row: Option<usize>) {
         if self.hovered_row != row {
             self.hovered_row = row;
-            let game = row.and_then(|row| self.games.get(row));
-            self.controls.show_game_tip(&game.map_or_else(String::new, |game| format!("{}, {}", game.title(), game.summary())));
             invalidate(self.controls.games, None);
         }
     }
@@ -325,6 +331,7 @@ impl App {
         let fps = if is_limited { game.settings.fps } else { self.last_limit_of(&game.name) };
         let mode = MODES.iter().position(|(mode, ..)| *mode == game.settings.mode);
         self.controls.show_settings(is_limited, &format_fps(fps), mode);
+        self.dial_range = DialRange::reaching(fps.max(self.refresh_rate));
         self.controls.show_on_dial(self.dial_range, fps);
         self.turning = None;
         self.has_fps_error = false;
@@ -375,6 +382,9 @@ impl App {
         let readings = Readings::new(selected, live);
         // Num jogo estável os números quase não mudam, e redesenhar os mesmos gastaria CPU dele.
         if readings != self.readings {
+            if readings.live_fps != self.readings.live_fps {
+                invalidate(self.controls.dial, None);
+            }
             self.readings = readings;
             self.invalidate_live();
         }
@@ -382,27 +392,6 @@ impl App {
             self.relayout();
         }
         is_live
-    }
-
-    /// Uma leitura do ajuste automático. Devolve se há um jogo em medição, que pede leituras frequentes.
-    pub fn tune(&mut self) -> bool {
-        let Some(memory) = &self.memory else { return false };
-        let games = &self.games;
-        let settings_of = |name: &str| games.iter().find(|game| !game.is_global() && game.name.eq_ignore_ascii_case(name)).map(|game| game.settings);
-        if let Some((name, latency_cut)) = self.tuner.tick(memory, settings_of) {
-            self.apply_latency_cut(&name, latency_cut);
-        }
-        self.tuner.is_sampling()
-    }
-
-    fn apply_latency_cut(&mut self, name: &str, latency_cut: i32) {
-        let (Some(index), Some(profiles)) = (self.find(name), &self.profiles) else { return };
-        let game = &mut self.games[index];
-        match profiles.write_latency_cut(&game.name, latency_cut) {
-            Ok(()) => game.settings.latency_cut = latency_cut,
-            Err(error) => self.report(&error),
-        }
-        self.invalidate_live();
     }
 
     // ---------- avisos e arranjo ----------
@@ -438,7 +427,8 @@ impl App {
 
     pub fn change_theme(&mut self, theme: Rc<Theme>) {
         self.controls.change_theme(&theme);
-        self.icons.change_size(icon_pixels(&theme));
+        self.logo = load_logo(theme.pixels(LOGO));
+        self.icons.change_size(theme.pixels(ICON));
         for game in &self.games {
             self.icons.load(&game.name);
         }
@@ -462,13 +452,8 @@ impl App {
     }
 
     fn invalidate_live(&self) {
-        invalidate(self.window, Some(self.layout.side.to_pixels(self.theme.scale)));
-        invalidate(self.controls.dial, None);
+        invalidate(self.window, Some(self.layout.live.to_pixels(self.theme.scale)));
     }
-}
-
-fn icon_pixels(theme: &Theme) -> i32 {
-    (ICON * theme.scale).round() as i32
 }
 
 /// Aceita vírgula ou ponto e até três casas, como o RTSS guarda.

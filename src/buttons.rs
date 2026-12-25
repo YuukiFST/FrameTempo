@@ -5,6 +5,8 @@ use crate::paint::*;
 
 const PLUS: &str = "\u{E710}";
 const TRASH: &str = "\u{E74D}";
+/// A largura do ícone mais o vão até o texto.
+const ICON_ADVANCE: f32 = 24.0;
 const TILE_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 8.0;
 
@@ -28,16 +30,23 @@ pub struct ButtonState {
 }
 
 pub fn draw_button(p: &Painter, area: Rect, label: &str, look: ButtonLook, state: ButtonState) {
-    p.fill(area, if look == ButtonLook::OnNotice { CONTROL } else { CANVAS });
-    let radius = if matches!(look, ButtonLook::Mode | ButtonLook::Add) { TILE_RADIUS } else { BUTTON_RADIUS };
+    p.fill(area, match look {
+        ButtonLook::OnNotice | ButtonLook::Mode => CONTROL,
+        ButtonLook::Add => PANEL,
+        ButtonLook::Remove | ButtonLook::Switch => CANVAS,
+    });
+    let radius = if look == ButtonLook::Add { TILE_RADIUS } else { BUTTON_RADIUS };
     match look {
         ButtonLook::Switch => draw_switch(p, area.inset(SWITCH_MARGIN, SWITCH_MARGIN), state),
         ButtonLook::Add => {
             // Em destaque só quando não há jogo nenhum, e adicionar é o que falta fazer.
             let is_primary = state.is_marked && state.is_enabled;
             p.round(area, radius, if is_primary { if state.is_hot { ACCENT_HOVER } else { ACCENT } } else { face(state, CONTROL) });
-            let ink = if is_primary { CANVAS } else { ink(state, MUTED) };
-            p.text(PLUS, area, Font::Icon, ink, Align::Center);
+            let ink = if is_primary { CANVAS } else { ink(state, FOREGROUND) };
+            // O ícone e o texto se centram juntos.
+            let left = area.x + (area.w - ICON_ADVANCE - p.theme.text_width(label, Font::Body)) / 2.0;
+            p.text(PLUS, Rect { x: left, ..area }, Font::Icon, ink, Align::Left);
+            p.text(label, Rect { x: left + ICON_ADVANCE, ..area }, Font::Body, ink, Align::Left);
         }
         ButtonLook::Remove => {
             p.round(area, radius, face(state, CANVAS));
@@ -48,7 +57,7 @@ pub fn draw_button(p: &Painter, area: Rect, label: &str, look: ButtonLook, state
             p.text(label, area, if state.is_marked { Font::BodyStrong } else { Font::Body }, ink(state, MUTED), Align::Center);
         }
         ButtonLook::OnNotice => {
-            p.round(area, radius, if state.is_hot && !state.is_pressed { TICK_OFF } else { SELECTED });
+            p.round(area, radius, if state.is_hot && !state.is_pressed { TRACK } else { SELECTED });
             p.text(label, area, Font::Body, FOREGROUND, Align::Center);
         }
     }
@@ -75,6 +84,6 @@ fn face(state: ButtonState, at_rest: Color) -> Color {
 fn draw_switch(p: &Painter, track: Rect, state: ButtonState) {
     let is_on = state.is_marked;
     p.round(track, SWITCH.1 / 2.0, if is_on { ACCENT } else { TRACK });
-    let knob = if is_on { track.right() - 19.0 } else { track.x + 3.0 };
-    p.dot(knob, track.y + 3.0, 16.0, if is_on { CANVAS } else { FOREGROUND });
+    let knob = if is_on { track.right() - 24.0 } else { track.x + 4.0 };
+    p.dot(knob, track.y + 4.0, 20.0, if is_on { CANVAS } else { FOREGROUND });
 }

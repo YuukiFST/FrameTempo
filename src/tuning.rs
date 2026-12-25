@@ -1,168 +1,105 @@
-//! Mantém a menor latência do jogo em primeiro plano, sem ação do usuário.
+//! Reduz a latência do jogo em primeiro plano, sem ação do usuário e sem arriscar o ritmo dele.
 
-use crate::live::{LiveGame, SharedMemory, WorkProbe};
+use crate::live::{SharedMemory, WorkProbe};
 use crate::settings::{LimitSettings, MAXIMUM_LATENCY_CUT};
-use std::collections::VecDeque;
+use std::collections::HashSet;
 use std::time::Instant;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-const HISTORY_SECONDS: f64 = 300.0;
-const RECENT_SECONDS: f64 = 3.0;
-const FIRST_DECISION_SECONDS: f64 = 4.0;
+/// Tempo de jogo medido antes de escolher: poucos segundos podem ser só o menu, bem mais leve que a partida.
+const LEARNING_SECONDS: f64 = 30.0;
+const MINIMUM_SAMPLES: usize = 600;
 const DECISION_SECONDS: f64 = 0.5;
+/// O trabalho dos quadros mais pesados, com margem para a cena piorar.
+const PERCENTILE: f64 = 0.99;
+const MARGIN: f64 = 1.1;
 const SAFETY_MS: f64 = 0.1;
-/// Percentil e margem. Poucos segundos têm poucos quadros, e um pico isolado cairia no p99: percentil menor, com mais margem.
-const RECENT: (f64, f64) = (0.97, 1.1);
-const HISTORY: (f64, f64) = (0.99, 1.03);
-const LATE_SHARE: f64 = 0.04;
-const SMALLEST_USEFUL_CHANGE: i32 = 4;
-const MINIMUM_RECENT: usize = 60;
-const MINIMUM_HISTORY: usize = 3000;
-/// Um quadro assim é um carregamento, e a troca do corte some dentro dele.
-const LOADING_MS: f64 = 100.0;
-
-/// Decide quanto da espera pode vir antes do input, a partir do trabalho real de cada quadro.
-/// Aplicar uma mudança custa um quadro de uns 40 ms, porque o RTSS relê o perfil dentro do jogo. Por isso só a primeira
-/// escolha e uma cena que já atrasa os quadros mudam o corte durante a partida; o resto espera um momento despercebido.
-#[derive(Default)]
-struct LatencyTuning {
-    /// Instante e trabalho de cada quadro, em segundos e milissegundos.
-    history: VecDeque<(f64, f64)>,
-    recent: VecDeque<(f64, f64)>,
-    first_at: Option<f64>,
-    changed_at: Option<f64>,
-}
-
-impl LatencyTuning {
-    fn observe(&mut self, now: f64, work_ms: f64) {
-        self.first_at.get_or_insert(now);
-        for (samples, seconds) in [(&mut self.history, HISTORY_SECONDS), (&mut self.recent, RECENT_SECONDS)] {
-            samples.push_back((now, work_ms));
-            while samples.front().is_some_and(|&(at, _)| at < now - seconds) {
-                samples.pop_front();
-            }
-        }
-    }
-
-    /// O corte que vale a pena aplicar com o jogo em uso.
-    fn decide_while_playing(&mut self, now: f64, target_ms: f64, current: i32) -> Option<i32> {
-        if now - self.first_at? < FIRST_DECISION_SECONDS || self.changed_recently(now) || self.recent.len() < MINIMUM_RECENT {
-            return None;
-        }
-        let budget_ms = target_ms * (1.0 - f64::from(current) / 100.0);
-        let late = self.recent.iter().filter(|&&(_, work)| work > budget_ms).count();
-        let is_late = current > 0 && late as f64 >= self.recent.len() as f64 * LATE_SHARE;
-        let is_first_choice = current == 0 && self.changed_at.is_none();
-
-        let wanted = cut_for(&self.recent, RECENT, target_ms);
-        let chosen = if is_late {
-            wanted.min(current - 1)
-        } else if is_first_choice && wanted >= SMALLEST_USEFUL_CHANGE {
-            wanted
-        } else {
-            return None;
-        };
-        self.changed_at = Some(now);
-        Some(chosen)
-    }
-
-    /// O corte ideal para tudo que foi jogado, quando o jogador não veria a troca.
-    fn decide_unnoticed(&mut self, now: f64, target_ms: f64, current: i32) -> Option<i32> {
-        if self.history.len() < MINIMUM_HISTORY || self.changed_recently(now) {
-            return None;
-        }
-        let wanted = cut_for(&self.history, HISTORY, target_ms);
-        if (wanted - current).abs() < SMALLEST_USEFUL_CHANGE {
-            return None;
-        }
-        self.changed_at = Some(now);
-        Some(wanted)
-    }
-
-    fn changed_recently(&self, now: f64) -> bool {
-        self.changed_at.is_some_and(|at| now - at < RECENT_SECONDS)
-    }
-}
-
-fn cut_for(samples: &VecDeque<(f64, f64)>, (percentile, margin): (f64, f64), target_ms: f64) -> i32 {
-    let mut work: Vec<f64> = samples.iter().map(|&(_, work)| work).collect();
-    work.sort_by(f64::total_cmp);
-    let slow_ms = work[(work.len() as f64 * percentile) as usize] * margin + SAFETY_MS;
-    ((100.0 * (1.0 - slow_ms / target_ms)).floor() as i32).clamp(0, MAXIMUM_LATENCY_CUT)
-}
+const SMALLEST_USEFUL_CUT: i32 = 4;
+/// Um jogo que já atrasa isto não tem folga para ceder.
+const STEADY_LATE_SHARE: f64 = 0.02;
+const HARMFUL_LATE_SHARE: f64 = 0.04;
+/// Depois de uma troca, os quadros da memória do RTSS ainda são os de antes dela.
+const SETTLING_SECONDS: f64 = 5.0;
+const JUDGED_SECONDS: f64 = 3.0;
 
 struct Attached {
     executable: String,
     process_id: u32,
     probe: WorkProbe,
-    tuning: LatencyTuning,
+    work_ms: Vec<f64>,
+    since: f64,
     next_decision: f64,
 }
 
-/// Fora de foco o jogo muda de ritmo, então a medição para, e o que ela aprendeu é gravado ali.
+/// Decide quanto da espera pode vir antes do input. Cada troca faz o RTSS reler o perfil dentro do jogo, o que custa um
+/// quadro de uns 40 ms, então um jogo aberto recebe no máximo duas: uma escolha e, se os quadros atrasarem, a volta a zero.
 pub struct AutoTuner {
     clock: Instant,
     game: Option<Attached>,
+    /// Os processos que já tiveram a sua única escolha, mesmo que tenha sido não mexer.
+    decided: HashSet<u32>,
 }
 
 impl AutoTuner {
     pub fn new() -> Self {
-        Self { clock: Instant::now(), game: None }
+        Self { clock: Instant::now(), game: None, decided: HashSet::new() }
     }
 
+    /// Só o aprendizado precisa de leituras frequentes.
     pub fn is_sampling(&self) -> bool {
-        self.game.is_some()
+        self.game.as_ref().is_some_and(|game| !self.decided.contains(&game.process_id))
     }
 
     /// `settings_of` devolve os ajustes de um jogo da lista. O resultado é o jogo e o novo corte a gravar.
     pub fn tick(&mut self, memory: &SharedMemory, settings_of: impl Fn(&str) -> Option<LimitSettings>) -> Option<(String, i32)> {
+        let now = self.clock.elapsed().as_secs_f64();
         let tunable = |executable: &str| settings_of(executable).filter(LimitSettings::can_cut_latency);
         let Some(game) = &mut self.game else {
             let foreground = foreground_process_id();
             let live = memory.games().into_iter().find(|game| game.process_id == foreground)?;
-            tunable(&live.executable)?;
-            self.game = Some(Attached::new(&live));
+            if tunable(&live.executable)?.latency_cut > 0 {
+                self.decided.insert(live.process_id);
+            }
+            let probe = WorkProbe::new(&live);
+            self.game = Some(Attached { executable: live.executable, process_id: live.process_id, probe, work_ms: Vec::new(), since: now, next_decision: now });
             return None;
         };
 
-        let now = self.clock.elapsed().as_secs_f64();
-        let work_ms = game.probe.new_frame_ms(memory);
-        if let Some(work_ms) = work_ms {
-            game.tuning.observe(now, work_ms);
+        if !self.decided.contains(&game.process_id) {
+            game.work_ms.extend(game.probe.new_frame_ms(memory));
         }
-        let is_loading = work_ms.is_some_and(|ms| ms > LOADING_MS);
-        if now < game.next_decision && !is_loading {
+        if now < game.next_decision {
             return None;
         }
         game.next_decision = now + DECISION_SECONDS;
 
-        let is_playing = foreground_process_id() == game.process_id;
-        let settings = tunable(&game.executable);
-        let cut = settings.and_then(|s| {
-            if is_playing && !is_loading {
-                game.tuning.decide_while_playing(now, s.target_ms(), s.latency_cut)
-            } else {
-                game.tuning.decide_unnoticed(now, s.target_ms(), s.latency_cut)
-            }
-        });
-        let chosen = cut.map(|cut| (game.executable.clone(), cut));
-        if !is_playing || settings.is_none() {
+        // Fora de foco o jogo muda de ritmo, e a medição dele não vale.
+        let settings = tunable(&game.executable).filter(|_| foreground_process_id() == game.process_id);
+        let Some(settings) = settings else {
             self.game = None;
-        }
-        chosen
+            return None;
+        };
+        let seconds = now - game.since;
+        let late_share = game.probe.late_share(memory, settings.target_ms(), JUDGED_SECONDS)?;
+        let cut = if settings.latency_cut > 0 {
+            (seconds >= SETTLING_SECONDS && late_share >= HARMFUL_LATE_SHARE).then_some(0)?
+        } else {
+            let has_learned = seconds >= LEARNING_SECONDS && game.work_ms.len() >= MINIMUM_SAMPLES;
+            if !has_learned || !self.decided.insert(game.process_id) || late_share >= STEADY_LATE_SHARE {
+                return None;
+            }
+            Some(cut_for(&mut game.work_ms, settings.target_ms())).filter(|&cut| cut >= SMALLEST_USEFUL_CUT)?
+        };
+        game.work_ms = Vec::new();
+        game.since = now;
+        Some((game.executable.clone(), cut))
     }
 }
 
-impl Attached {
-    fn new(game: &LiveGame) -> Self {
-        Self {
-            executable: game.executable.clone(),
-            process_id: game.process_id,
-            probe: WorkProbe::new(game),
-            tuning: LatencyTuning::default(),
-            next_decision: 0.0,
-        }
-    }
+fn cut_for(work_ms: &mut [f64], target_ms: f64) -> i32 {
+    work_ms.sort_by(f64::total_cmp);
+    let slow_ms = work_ms[(work_ms.len() as f64 * PERCENTILE) as usize] * MARGIN + SAFETY_MS;
+    ((100.0 * (1.0 - slow_ms / target_ms)).floor() as i32).clamp(0, MAXIMUM_LATENCY_CUT)
 }
 
 fn foreground_process_id() -> u32 {

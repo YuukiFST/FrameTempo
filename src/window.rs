@@ -5,8 +5,8 @@ use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
 use crate::dial::{DIAL_DRAGGED, DIAL_PRESSED, DIAL_RELEASED, draw_dial};
 use crate::frame::{HEIGHT, WIDTH, frame_message, remove_title_bar};
-use crate::paint::{CANVAS, FOREGROUND, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
-use crate::view::{draw_game_tile, draw_window};
+use crate::paint::{CANVAS, FOREGROUND, PANEL, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
+use crate::view::{draw_game_row, draw_window};
 use crate::win::{from_wide, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
@@ -144,7 +144,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 paint_row(&*(lparam as *const DRAWITEMSTRUCT));
                 return 1;
             }
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return control_background(wparam as HDC),
+            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return control_background(message, wparam as HDC),
             WM_PAINT => paint_window(window),
             WM_ERASEBKGND => return 1,
             DIAL_PRESSED | DIAL_DRAGGED => {
@@ -302,7 +302,7 @@ fn paint_row(item: &DRAWITEMSTRUCT) {
     let is_selected = item.itemState & ODS_SELECTED != 0;
     let has_focus = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
     let painted = with_app(|app| {
-        buffered(item.hDC, item.rcItem, &theme, |p| draw_game_tile(p, area, app, item.itemID as usize, is_selected, has_focus));
+        buffered(item.hDC, item.rcItem, &theme, |p| draw_game_row(p, area, app, item.itemID as usize, is_selected, has_focus));
     });
     if painted.is_none() {
         invalidate(item.hwndItem, None);
@@ -355,16 +355,16 @@ fn paint_dial(draw: &NMCUSTOMDRAW) -> LRESULT {
     CDRF_SKIPDEFAULT as LRESULT
 }
 
-fn control_background(dc: HDC) -> LRESULT {
+fn control_background(message: u32, dc: HDC) -> LRESULT {
     thread_local! {
-        static BACKGROUND: HBRUSH = permanent_brush(CANVAS);
+        static BACKGROUNDS: (HBRUSH, HBRUSH) = (permanent_brush(CANVAS), permanent_brush(PANEL));
     }
     // SAFETY: `dc` é o do controle, válido durante a mensagem.
     unsafe {
         SetTextColor(dc, FOREGROUND.gdi());
         SetBkColor(dc, CANVAS.gdi());
     }
-    BACKGROUND.with(|&brush| brush) as LRESULT
+    BACKGROUNDS.with(|&(edit, list)| if message == WM_CTLCOLORLISTBOX { list } else { edit }) as LRESULT
 }
 
 fn to_dips(area: &RECT, scale: f32) -> Rect {

@@ -8,7 +8,7 @@ Limita o FPS de cada jogo que você escolher, inclusive dos jogos com anticheat 
 
 1. Instale o [RivaTuner Statistics Server](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/).
 2. Baixe o zip em [Releases](https://github.com/YuukiFST/FrameTempo/releases/latest), extraia, abra `FrameTempo.exe` e aceite o pedido de administrador (os perfis do RTSS ficam em `Program Files`).
-3. Abra o jogo, clique em **+** e escolha-o; ele também aceita o `.exe` de um jogo fechado.
+3. Abra o jogo, clique em **Add game** e escolha-o; ele também aceita o `.exe` de um jogo fechado.
 4. Gire o anel até o limite, ou digite o número, e jogue.
 
 O limite é aplicado na hora e continua valendo com o FrameTempo fechado, desde que o RTSS esteja aberto.
@@ -16,11 +16,12 @@ Aberto, o FrameTempo ocupa uns 3 MB de memória.
 
 ## Latência
 
-O modo **Precise** entrega cada quadro no instante exato e reduz a latência sozinho, movendo parte da espera para antes de o jogo ler o mouse.
-O FrameTempo lê do RTSS quanto o jogo trabalha em cada quadro e ajusta essa parte enquanto está aberto, mesmo minimizado; com ele fechado, vale o último ajuste.
+O modo **Precise** entrega cada quadro no instante exato e, até 200 FPS, reduz a latência sozinho, movendo parte da espera para antes de o jogo ler o mouse.
 
-- **Primeiro ajuste:** acontece uns 5 segundos depois de o jogo ganhar foco e custa um quadro de uns 40 ms, porque o RTSS relê o perfil.
-  Depois disso, durante o jogo ele só muda se a cena pesar e os quadros atrasarem; o resto é gravado ao sair do jogo ou num carregamento.
+- **Uma escolha por partida:** depois de 30 segundos de jogo, o FrameTempo escolhe o corte pelos quadros mais pesados que viu.
+  Isso custa um quadro de uns 40 ms, porque o RTSS relê o perfil.
+- **Se os quadros começarem a atrasar,** ele desfaz o corte e não tenta de novo até o jogo ser reaberto.
+- **Acima de 200 FPS ele não mexe:** o ganho é quase nulo, e um corte alto derrubaria o FPS nas cenas pesadas.
 - **Só com placa NVIDIA e um RTSS recente:** sem os dois o RTSS não informa o tempo de trabalho, e o Precise limita sem reduzir a latência.
 
 ## Comparar limitadores
@@ -29,7 +30,7 @@ Abra `FrameTempoBench.exe`, que vem no mesmo zip: ele roda como um jogo e mostra
 As teclas 1 a 4 trocam a carga e F11 alterna a tela cheia, que o framepacer exige para detectar o programa.
 
 Mediana de 3 rodadas intercaladas, Ryzen 5 5500 e RTX 3060.
-O FrameTempo se ajustou sozinho; o RTSS usa as esperas de fábrica.
+O FrameTempo é a versão 1.0.0, que se ajustou sozinha; o RTSS usa as esperas de fábrica.
 "Atrasados" são os quadros que saem mais de 0,5 ms depois da hora.
 
 | Carga | Limite | Limitador | Erro de ritmo p99 | Atrasados | Latência média | Latência p99 | CPU do jogo |

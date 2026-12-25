@@ -14,6 +14,11 @@ const NAME_LENGTH: usize = 260;
 const TIME0: usize = 268;
 const TIME1: usize = 272;
 const FRAMES: usize = 276;
+const FRAMETIMES: usize = 924;
+const FRAMETIME_COUNT: usize = 1024;
+const FRAMETIME_POSITION: usize = 5020;
+/// Quadros resumidos em cada barra da tela. Divide `FRAMETIME_COUNT`, para as barras andarem sem mudar de valor.
+const BLOCK: usize = 16;
 const SIMULATION_START: usize = 0x2418;
 const PRESENT_START: usize = 0x2438;
 const STALE_AFTER_MS: i32 = 2500;
@@ -25,6 +30,8 @@ pub struct LiveGame {
     pub fps: f64,
     /// Trabalho do jogo no último quadro; `None` quando o driver não informa.
     pub work_ms: Option<f64>,
+    /// O quadro mais demorado de cada grupo de `BLOCK` quadros, do mais antigo ao mais recente, em milissegundos.
+    pub slowest_ms: Vec<f64>,
     entry: usize,
 }
 
@@ -81,11 +88,24 @@ impl SharedMemory {
         Some(LiveGame {
             executable: path.rsplit('\\').next().unwrap_or_default().to_owned(),
             path,
+            slowest_ms: self.slowest_frames(entry),
             process_id,
             fps: 1000.0 * f64::from(self.u32(entry + FRAMES)) / f64::from(elapsed),
             work_ms: self.work(entry).map(|(_, ms)| ms),
             entry,
         })
+    }
+
+    /// O grupo que ainda está sendo gravado mistura quadros novos e velhos, então fica de fora.
+    fn slowest_frames(&self, entry: usize) -> Vec<f64> {
+        const BLOCKS: usize = FRAMETIME_COUNT / BLOCK;
+        let current = self.u32(entry + FRAMETIME_POSITION) as usize % FRAMETIME_COUNT / BLOCK;
+        (1..BLOCKS)
+            .map(|i| (current + i) % BLOCKS * BLOCK)
+            .filter_map(|first| (first..first + BLOCK).map(|frame| self.u32(entry + FRAMETIMES + 4 * frame)).max())
+            .filter(|&microseconds| microseconds != 0)
+            .map(|microseconds| f64::from(microseconds) / 1000.0)
+            .collect()
     }
 
     /// Quando o último quadro começou e quanto o jogo trabalhou nele, até o Present, sem a espera do limitador.
@@ -133,6 +153,21 @@ pub struct WorkProbe {
 impl WorkProbe {
     pub fn new(game: &LiveGame) -> Self {
         Self { entry: game.entry, process_id: game.process_id, last_start: 0 }
+    }
+
+    /// A parte dos últimos `seconds` de quadros que saiu bem depois da hora, contando também o tempo da placa de vídeo.
+    pub fn late_share(&self, memory: &SharedMemory, target_ms: f64, seconds: f64) -> Option<f64> {
+        const LATE_RATIO: f64 = 1.15;
+        if memory.u32(self.entry) != self.process_id {
+            return None;
+        }
+        let count = ((seconds * 1000.0 / target_ms) as usize).clamp(1, FRAMETIME_COUNT);
+        let next = memory.u32(self.entry + FRAMETIME_POSITION) as usize % FRAMETIME_COUNT;
+        let late = (1..=count)
+            .map(|age| memory.u32(self.entry + FRAMETIMES + 4 * ((next + FRAMETIME_COUNT - age) % FRAMETIME_COUNT)))
+            .filter(|&microseconds| f64::from(microseconds) / 1000.0 > target_ms * LATE_RATIO)
+            .count();
+        Some(late as f64 / count as f64)
     }
 
     /// `None` quando ainda não há um quadro novo.

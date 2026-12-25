@@ -4,7 +4,6 @@
 use crate::controls::send;
 use crate::layout::DIAL;
 use crate::paint::*;
-use std::f32::consts::{PI, TAU};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP};
@@ -16,18 +15,19 @@ pub const DIAL_PRESSED: u32 = WM_APP + 1;
 pub const DIAL_DRAGGED: u32 = WM_APP + 2;
 pub const DIAL_RELEASED: u32 = WM_APP + 3;
 
-/// O anel começa embaixo à esquerda e deixa livre o quarto de baixo, onde fica a chave.
-const START: f32 = PI * 0.75;
-const SWEEP: f32 = PI * 1.5;
-const TICKS: usize = 70;
-const TICKS_PER_MAJOR: usize = 10;
-const OUTER: f32 = 156.0;
-const TICK: f32 = 17.0;
-const MAJOR_TICK: f32 = 23.0;
-const KNOB: f32 = 147.0;
+/// Em graus: o anel começa embaixo à esquerda e deixa livre o quarto de baixo.
+const START: f32 = 135.0;
+const SWEEP: f32 = 270.0;
+const RADIUS: f32 = 138.0;
+const THICKNESS: f32 = 16.0;
+/// O anel fino do FPS real, por dentro do anel do limite.
+const LIVE_RADIUS: f32 = 121.0;
+const LABEL_RADIUS: f32 = 166.0;
 /// Dentro deste raio fica o número, que se edita em vez de arrastar.
-const INNER: f32 = 112.0;
+const INNER: f32 = 116.0;
 const SLOWEST: f64 = 30.0;
+/// Quantos trechos iguais as marcas dividem o anel, sempre em múltiplos de 30.
+const SECTIONS: u32 = 7;
 
 #[derive(Clone, Copy)]
 pub struct DialRange {
@@ -37,9 +37,10 @@ pub struct DialRange {
 impl DialRange {
     pub const MINIMUM: f64 = SLOWEST;
 
-    /// Chega pelo menos a 240, e a mais num monitor mais rápido.
-    pub fn for_refresh_rate(refresh_rate: f64) -> Self {
-        Self { maximum: ((refresh_rate / 30.0).ceil() * 30.0).max(240.0) }
+    /// De 30 a 240, ou até o primeiro fim de escala que alcance `fps`: 450, 660, 870 ou 1080.
+    pub fn reaching(fps: f64) -> Self {
+        let section = SLOWEST * f64::from(SECTIONS);
+        Self { maximum: SLOWEST + section * ((fps - SLOWEST) / section).ceil().max(1.0) }
     }
 
     fn share(self, fps: f64) -> f32 {
@@ -48,8 +49,8 @@ impl DialRange {
 
     /// O FPS inteiro na direção do ponto. `previous` impede o arrasto de pular do fim ao começo pela abertura do anel.
     pub fn fps_at(self, x: f32, y: f32, previous: Option<f64>) -> f64 {
-        let angle = (y.atan2(x) - START).rem_euclid(TAU);
-        let mut share = if angle <= SWEEP { angle / SWEEP } else if angle < SWEEP + (TAU - SWEEP) / 2.0 { 1.0 } else { 0.0 };
+        let angle = (y.atan2(x).to_degrees() - START).rem_euclid(360.0);
+        let mut share = if angle <= SWEEP { angle / SWEEP } else if angle < (SWEEP + 360.0) / 2.0 { 1.0 } else { 0.0 };
         if let Some(before) = previous.map(|fps| self.share(fps)).filter(|before| (share - before).abs() > 0.5) {
             share = before.round();
         }
@@ -58,7 +59,7 @@ impl DialRange {
 }
 
 pub fn is_on_ring(x: f32, y: f32) -> bool {
-    (INNER..OUTER + 12.0).contains(&x.hypot(y))
+    (INNER..RADIUS + 20.0).contains(&x.hypot(y))
 }
 
 pub struct DialFace<'a> {
@@ -73,37 +74,36 @@ pub struct DialFace<'a> {
 
 pub fn draw_dial(p: &Painter, area: Rect, face: &DialFace) {
     p.fill(area, CANVAS);
-    let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+    let center = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+    let (cx, cy) = center;
     let at = |share: f32, radius: f32| {
-        let angle = START + SWEEP * share;
+        let angle = (START + SWEEP * share).to_radians();
         (cx + angle.cos() * radius, cy + angle.sin() * radius)
     };
-    let limit = face.limit.map(|fps| face.range.share(fps));
-    for tick in 0..=TICKS {
-        let share = tick as f32 / TICKS as f32;
-        let is_major = tick % TICKS_PER_MAJOR == 0;
-        let color = if limit.is_some_and(|limit| share <= limit) { ACCENT } else { TICK_OFF };
-        let (length, width) = if is_major { (MAJOR_TICK, 3.0) } else { (TICK, 2.0) };
-        p.line(at(share, OUTER - length), at(share, OUTER), width, color);
-    }
-    if let Some(limit) = limit {
-        let (x, y) = at(limit, KNOB);
-        let disc = |radius: f32, color: Color| p.dot(x - radius, y - radius, radius * 2.0, color);
-        disc(if face.shows_focus { 17.0 } else { 14.0 }, if face.shows_focus { FOREGROUND } else { CANVAS });
-        if face.shows_focus {
-            disc(14.0, CANVAS);
-        }
-        disc(11.0, ACCENT);
-        disc(4.0, CANVAS);
+    p.arc(center, RADIUS, (START, SWEEP), THICKNESS, RING);
+    for section in 0..=SECTIONS {
+        let share = section as f32 / SECTIONS as f32;
+        let (x, y) = at(share, LABEL_RADIUS);
+        let fps = SLOWEST + f64::from(section) * (face.range.maximum - SLOWEST) / f64::from(SECTIONS);
+        p.text(&format!("{fps:.0}"), Rect::new(x - 20.0, y - 10.0, 40.0, 20.0), Font::Small, MUTED, Align::Center);
     }
     if let Some(fps) = face.live_fps {
-        let share = face.range.share(fps);
-        p.line(at(share, INNER + 7.0), at(share, INNER + 17.0), 3.0, FOREGROUND);
+        p.arc(center, LIVE_RADIUS, (START, (SWEEP * face.range.share(fps)).max(0.5)), 3.0, FOREGROUND);
     }
-    if limit.is_none() {
+    if let Some(limit) = face.limit.map(|fps| face.range.share(fps)) {
+        p.arc(center, RADIUS, (START, (SWEEP * limit).max(0.1)), THICKNESS, ACCENT);
+        let (x, y) = at(limit, RADIUS);
+        let disc = |radius: f32, color: Color| p.dot(x - radius, y - radius, radius * 2.0, color);
+        if face.shows_focus {
+            disc(21.0, ACCENT);
+            disc(18.5, CANVAS);
+        }
+        disc(15.0, FOREGROUND);
+        disc(5.0, CANVAS);
+    } else {
         p.text("Off", Rect::new(cx - INNER, cy - 66.0, INNER * 2.0, 112.0), Font::Limit, FOREGROUND, Align::Center);
     }
-    p.text(face.caption, Rect::new(cx - INNER, cy + 44.0, INNER * 2.0, 20.0), Font::Body, face.caption_color, Align::Center);
+    p.text(face.caption, Rect::new(cx - 100.0, cy + 46.0, 200.0, 20.0), Font::Body, face.caption_color, Align::Center);
 }
 
 /// O Windows arrasta deslizantes em linha reta: aqui o mouse vira mensagens para a janela, e o teclado fica com ele.

@@ -1,7 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="FrameTempo">
-  <rect width="64" height="64" rx="14" fill="#14161A"/>
-  <rect x="14" y="12" width="8" height="40" rx="2.5" fill="#ECEDEE"/>
-  <rect x="25" y="12" width="26" height="10" rx="2.5" fill="#4CC38A"/>
-  <rect x="25" y="27" width="14" height="10" rx="2.5" fill="#4CC38A"/>
-  <rect x="42" y="27" width="9" height="10" rx="2.5" fill="#4A505A"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="FrameTempo">
+  <rect width="96" height="96" rx="24" fill="#ffb23e"/>
+  <g fill="none" stroke-width="13" stroke-linecap="round">
+    <path d="M28.20 70.80A28 28 0 1 1 67.80 70.80" stroke="#d08a22"/>
+    <path d="M28.20 70.80A28 28 0 0 1 67.17 30.59" stroke="#141210"/>
+  </g>
+  <circle cx="67.17" cy="30.59" r="14.5" fill="#ffb23e"/>
+  <circle cx="67.17" cy="30.59" r="10.5" fill="#ffffff"/>
 </svg>

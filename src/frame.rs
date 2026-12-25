@@ -10,9 +10,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, 
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// O tamanho é fixo: o conteúdo não tem o que ganhar com mais espaço.
-pub const WIDTH: f32 = 720.0;
-pub const HEIGHT: f32 = 500.0;
-const CAPTION_HEIGHT: f32 = 48.0;
+pub const WIDTH: f32 = 920.0;
+pub const HEIGHT: f32 = 600.0;
+const CAPTION_HEIGHT: f32 = 44.0;
 const BUTTON_WIDTH: f32 = 44.0;
 const BUTTON_HEIGHT: f32 = 34.0;
 /// Do mais à esquerda ao mais à direita: o que o Windows entende por cada botão, o comando e o desenho.

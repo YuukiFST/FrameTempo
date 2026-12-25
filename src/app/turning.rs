@@ -11,7 +11,7 @@ impl App {
         let (caption, caption_color) = match limit {
             Some(_) if self.has_fps_error => ("Enter 1 to 1000", DANGER),
             Some(_) => ("FPS limit", MUTED),
-            None => ("No limit", MUTED),
+            None => ("Turn the ring to set a limit", MUTED),
         };
         DialFace { range: self.dial_range, limit, live_fps: self.readings.live_fps, caption, caption_color, shows_focus }
     }

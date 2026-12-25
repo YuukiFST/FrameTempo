@@ -5,8 +5,9 @@ use crate::win::{from_wide, wide};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegEnumValueW, RegOpenKeyExW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, PrivateExtractIconsW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, IMAGE_ICON, LR_SHARED, LoadImageW, PrivateExtractIconsW};
 
 const RUN_PROGRAMS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
 const NAME_SUFFIX: &str = ".FriendlyAppName";
@@ -71,6 +72,12 @@ impl Drop for Icons {
     fn drop(&mut self) {
         self.release();
     }
+}
+
+/// O logo do próprio programa. `LR_SHARED` o deixa por conta do Windows, que reaproveita cada tamanho.
+pub fn load_logo(size: i32) -> HICON {
+    // SAFETY: o ícone 1 é o do próprio executável.
+    unsafe { LoadImageW(GetModuleHandleW(null()), 1 as _, IMAGE_ICON, size, size, LR_SHARED) }
 }
 
 fn key_of(path: &Path) -> String {

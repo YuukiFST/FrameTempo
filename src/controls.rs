@@ -24,6 +24,8 @@ pub const FIRST_MODE: u32 = 300;
 
 const LATENCY_TIP: &str = "From the moment the game reads your input until the frame is delivered. Does not include the monitor.";
 const LATENCY_READOUT: usize = 2;
+const FRAMES_TIP: &str = "Each bar is the slowest of 16 frames. Even bars mean smooth motion; a white one is a hitch.";
+const FRAMES: usize = 3;
 /// O `windows-sys` não tem esta: é a primeira mensagem livre das classes de controle.
 const TBM_GETPOS: u32 = WM_USER;
 /// "1000.555"
@@ -84,8 +86,7 @@ impl Controls {
         }
         send(controls.fps, EM_LIMITTEXT, LONGEST_LIMIT, 0);
         controls.add_tip(null_mut(), LATENCY_READOUT, LATENCY_TIP);
-        controls.add_tip(controls.games, 0, "");
-        controls.add_tip(controls.add, 0, "Add game");
+        controls.add_tip(null_mut(), FRAMES, FRAMES_TIP);
         controls.add_tip(controls.remove, 0, "Remove from the list");
         for (&control, (_, description)) in controls.modes.iter().zip(modes) {
             controls.add_tip(control, 0, description);
@@ -111,9 +112,11 @@ impl Controls {
         }
         self.place(self.notice_action, layout.notice_action, theme, layout.notice_action.w > 0.0);
         enable(self.add, is_connected);
-        let mut tool = self.tool(null_mut(), LATENCY_READOUT);
-        tool.rect = if is_live { layout.readout(LATENCY_READOUT).to_pixels(theme.scale) } else { RECT::default() };
-        send(self.tooltip, TTM_NEWTOOLRECTW, 0, (&raw const tool) as LPARAM);
+        for (index, area) in [(LATENCY_READOUT, layout.readout(LATENCY_READOUT)), (FRAMES, layout.frames)] {
+            let mut tool = self.tool(null_mut(), index);
+            tool.rect = if is_live { area.to_pixels(theme.scale) } else { RECT::default() };
+            send(self.tooltip, TTM_NEWTOOLRECTW, 0, (&raw const tool) as LPARAM);
+        }
     }
 
     /// O número diminui quando tem casas decimais, para caber no mostrador.
@@ -171,15 +174,6 @@ impl Controls {
         send(self.games, LB_SETCURSEL, selected, 0);
         send(self.games, WM_SETREDRAW, 1, 0);
         invalidate(self.games, None);
-    }
-
-    /// A dica da faixa é uma só e muda com o ícone sob o mouse.
-    pub fn show_game_tip(&self, text: &str) {
-        let mut text = wide(text);
-        let mut tool = self.tool(self.games, 0);
-        tool.lpszText = text.as_mut_ptr();
-        send(self.tooltip, TTM_POP, 0, 0);
-        send(self.tooltip, TTM_UPDATETIPTEXTW, 0, (&raw const tool) as LPARAM);
     }
 
     pub fn has_focus(&self, control: HWND) -> bool {
@@ -245,7 +239,7 @@ pub fn is_marked(button: HWND) -> bool {
     is_highlighted || send(button, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
 
-/// Sem barra de rolagem, que não caberia na faixa, a lista ignora a roda do mouse.
+/// Sem barra de rolagem, a lista ignora a roda do mouse.
 unsafe extern "system" fn scroll_rail(list: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
     if message == WM_MOUSEWHEEL {
         let first = send(list, LB_GETTOPINDEX, 0, 0);
