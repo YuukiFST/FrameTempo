@@ -11,34 +11,53 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Color(u32);
 
-pub const CANVAS: Color = Color(0x0B0B0C);
-/// A barra lateral.
-pub const PANEL: Color = Color(0x121214);
-pub const CONTROL: Color = Color(0x1A1A1D);
-pub const HOVER: Color = Color(0x212124);
-pub const SELECTED: Color = Color(0x2B2B2F);
-/// O anel acima do limite.
-pub const RING: Color = Color(0x252528);
-/// A chave desligada, que precisa se destacar do fundo.
-pub const TRACK: Color = Color(0x65635F);
-pub const FOREGROUND: Color = Color(0xF3F1ED);
-pub const MUTED: Color = Color(0xA6A39D);
-pub const DISABLED: Color = Color(0x5F5B56);
-pub const ACCENT: Color = Color(0xFFB23E);
-pub const ACCENT_HOVER: Color = Color(0xFFC46A);
+pub const CANVAS: Color = Color(0x0A0B0D);
+/// A faixa de um jogo.
+pub const ROW: Color = Color(0x121417);
+pub const CONTROL: Color = Color(0x17191D);
+pub const HOVER: Color = Color(0x1F2226);
+/// O fundo de um jogo sem ícone e dos botões de um aviso.
+pub const TILE: Color = Color(0x282B31);
+pub const EDGE: Color = Color(0x1B1D21);
+pub const EDGE_SELECTED: Color = Color(0x34373D);
+pub const FOREGROUND: Color = Color(0xE9EBEE);
+pub const MUTED: Color = Color(0x878C94);
+/// A linha do limite e o foco do teclado.
+pub const LIGHT: Color = Color(0xDCEBFF);
+pub const GLOW: Color = Color(0x9FC6FF);
+/// A cor de uma faixa cujo jogo não tem ícone.
+pub const NEUTRAL_TINT: Color = Color(0x5C708C);
 pub const DANGER: Color = Color(0xFF8A7A);
 /// O vermelho que o Windows usa no botão de fechar.
 pub const CLOSE_HOVER: Color = Color(0xC42B1C);
 
+/// Um ícone e a cor que mais o marca.
+#[derive(Clone, Copy)]
+pub struct GameIcon {
+    pub handle: HICON,
+    pub tint: Color,
+}
+
 impl Color {
+    pub fn from_rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self(u32::from_be_bytes([0, red, green, blue]))
+    }
+
     pub fn gdi(self) -> u32 {
         self.0.swap_bytes() >> 8
     }
 
     fn argb(self) -> u32 {
-        0xFF00_0000 | self.0
+        self.alpha(1.0).0
+    }
+
+    pub fn alpha(self, opacity: f32) -> Translucent {
+        Translucent(((opacity * 255.0).round() as u32) << 24 | self.0)
     }
 }
+
+#[derive(Clone, Copy)]
+pub struct Translucent(u32);
 
 #[derive(Clone, Copy, Default)]
 pub struct Rect {
@@ -80,12 +99,8 @@ pub enum Font {
     Small,
     Body,
     BodyStrong,
-    Title,
-    Readout,
-    /// O limite, o valor mais importante da tela.
-    Limit,
-    /// O limite com casas decimais, que não caberia no mostrador.
-    LongLimit,
+    /// O limite de um jogo.
+    Number,
     Icon,
     FrameIcon,
 }
@@ -99,7 +114,7 @@ pub enum Align {
 /// O que muda com a escala da tela.
 pub struct Theme {
     pub scale: f32,
-    fonts: [HFONT; 9],
+    fonts: [HFONT; 6],
 }
 
 impl Theme {
@@ -111,16 +126,13 @@ impl Theme {
                     u32::from(CLIP_DEFAULT_PRECIS), u32::from(quality), u32::from(DEFAULT_PITCH), wide(name).as_ptr())
             }
         };
-        // Só o Windows 11 tem a versão desenhada para tamanhos grandes.
-        let display = if is_installed("Segoe UI Variable Display") { "Segoe UI Variable Display" } else { "Segoe UI" };
+        // Só o Windows 11 tem as versões desenhadas para cada tamanho.
+        let [text, display] = ["Segoe UI Variable Text", "Segoe UI Variable Display"].map(|name| if is_installed(name) { name } else { "Segoe UI" });
         Self { scale, fonts: [
-                font("Segoe UI", 13.0, FW_NORMAL, CLEARTYPE_QUALITY),
-                font("Segoe UI", 14.0, FW_NORMAL, CLEARTYPE_QUALITY),
-                font("Segoe UI", 14.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                font(display, 24.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                font(display, 22.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                font(display, 96.0, FW_BOLD, ANTIALIASED_QUALITY),
-                font(display, 48.0, FW_BOLD, ANTIALIASED_QUALITY),
+                font(text, 12.0, FW_NORMAL, CLEARTYPE_QUALITY),
+                font(text, 13.0, FW_NORMAL, CLEARTYPE_QUALITY),
+                font(text, 13.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
+                font(display, 17.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
                 // Traços finos ganhariam bordas coloridas com o ClearType.
                 font("Segoe MDL2 Assets", 16.0, FW_NORMAL, ANTIALIASED_QUALITY),
                 font("Segoe MDL2 Assets", 10.0, FW_NORMAL, ANTIALIASED_QUALITY),
@@ -141,6 +153,20 @@ impl Theme {
 
     pub fn line_height(&self, font: Font) -> f32 {
         self.text_size("0", font).1
+    }
+
+    pub fn paragraph_height(&self, text: &str, width: f32, font: Font) -> f32 {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        let mut area = RECT { right: self.pixels(width), ..RECT::default() };
+        // SAFETY: o contexto da tela é devolvido no fim, com a fonte original de volta.
+        unsafe {
+            let dc = GetDC(null_mut());
+            let previous = SelectObject(dc, self.font(font));
+            DrawTextW(dc, text.as_ptr(), text.len() as i32, &mut area, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+            SelectObject(dc, previous);
+            ReleaseDC(null_mut(), dc);
+        }
+        (area.bottom as f32 / self.scale).ceil()
     }
 
     fn text_size(&self, text: &str, font: Font) -> (f32, f32) {
@@ -248,24 +274,29 @@ impl Painter<'_> {
         });
     }
 
-    pub fn dot(&self, x: f32, y: f32, diameter: f32, color: Color) {
-        let ((x, y), d) = (self.point(x, y), diameter * self.theme.scale);
-        unsafe {
+    /// Preenche `area` com cores que mudam da esquerda para a direita. As posições vão de 0 a 1, em ordem.
+    pub fn gradient(&self, area: Rect, radius: f32, stops: &[(f32, Translucent)]) {
+        let ((x, y), scale) = (self.point(area.x, area.y), self.theme.scale);
+        // Sem a folga de um pixel, o pincel recomeça na borda e deixa um risco da cor do outro lado.
+        let span = RectF { X: x - 1.0, Y: y, Width: area.w * scale + 2.0, Height: area.h * scale };
+        let (positions, colors): (Vec<f32>, Vec<u32>) = stops.iter().map(|(position, color)| (*position, color.0)).unzip();
+        self.with_round_path(area, radius, |path| unsafe {
             let mut brush = null_mut();
-            GdipCreateSolidFill(color.argb(), &mut brush);
-            GdipFillEllipse(self.graphics, brush.cast(), x, y, d, d);
+            GdipCreateLineBrushFromRect(&span, colors[0], colors[0], LinearGradientModeHorizontal, WrapModeTile, &mut brush);
+            GdipSetLinePresetBlend(brush, colors.as_ptr(), positions.as_ptr(), colors.len() as i32);
+            GdipFillPath(self.graphics, brush.cast(), path);
             GdipDeleteBrush(brush.cast());
-        }
+        });
     }
 
-    /// Um arco de círculo com as pontas redondas, em graus a partir da direita, no sentido do relógio.
-    pub fn arc(&self, center: (f32, f32), radius: f32, (start, sweep): (f32, f32), width: f32, color: Color) {
-        let ((x, y), diameter) = (self.point(center.0 - radius, center.1 - radius), 2.0 * radius * self.theme.scale);
-        self.with_pen(color, width, |pen| unsafe {
-            GdipSetPenStartCap(pen, LineCapRound);
-            GdipSetPenEndCap(pen, LineCapRound);
-            GdipDrawArc(self.graphics, pen, x, y, diameter, diameter, start, sweep);
-        });
+    pub fn fill_soft(&self, area: Rect, color: Translucent) {
+        let ((x, y), scale) = (self.point(area.x, area.y), self.theme.scale);
+        unsafe {
+            let mut brush = null_mut();
+            GdipCreateSolidFill(color.0, &mut brush);
+            GdipFillRectangle(self.graphics, brush.cast(), x, y, area.w * scale, area.h * scale);
+            GdipDeleteBrush(brush.cast());
+        }
     }
 
     pub fn icon(&self, icon: HICON, area: Rect) {
@@ -294,29 +325,20 @@ impl Painter<'_> {
         self.draw_text(text, self.pixels(area), font, color, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
 
-    /// Texto com quebra de linha, centrado na altura de `area`.
+    /// Texto com quebra de linha.
     pub fn paragraph(&self, text: &str, area: Rect, font: Font, color: Color) {
-        let area = self.pixels(area);
-        let mut needed = area;
-        let height = self.draw_text_in(text, &mut needed, font, color, DT_WORDBREAK | DT_CALCRECT);
-        let top = area.top + (area.bottom - area.top - height).max(0) / 2;
-        self.draw_text(text, RECT { top, ..area }, font, color, DT_WORDBREAK);
+        self.draw_text(text, self.pixels(area), font, color, DT_WORDBREAK);
     }
 
     fn draw_text(&self, text: &str, mut area: RECT, font: Font, color: Color, format: u32) {
-        self.draw_text_in(text, &mut area, font, color, format);
-    }
-
-    fn draw_text_in(&self, text: &str, area: &mut RECT, font: Font, color: Color, format: u32) -> i32 {
         let text: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             // O GDI+ acumula operações, e o texto do GDI precisa sair por cima delas.
             GdipFlush(self.graphics, FlushIntentionFlush);
             let previous = SelectObject(self.dc, self.theme.font(font));
             SetTextColor(self.dc, color.gdi());
-            let height = DrawTextW(self.dc, text.as_ptr(), text.len() as i32, area, format | DT_NOPREFIX);
+            DrawTextW(self.dc, text.as_ptr(), text.len() as i32, &mut area, format | DT_NOPREFIX);
             SelectObject(self.dc, previous);
-            height
         }
     }
 

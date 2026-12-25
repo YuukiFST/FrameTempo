@@ -3,10 +3,10 @@
 use crate::app::{App, MODES};
 use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
-use crate::dial::{DIAL_DRAGGED, DIAL_PRESSED, DIAL_RELEASED, draw_dial};
-use crate::frame::{HEIGHT, WIDTH, frame_message, remove_title_bar};
-use crate::paint::{CANVAS, FOREGROUND, PANEL, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
-use crate::view::{draw_game_row, draw_window};
+use crate::frame::{WIDTH, frame_message, remove_title_bar};
+use crate::paint::{CANVAS, FOREGROUND, MUTED, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
+use crate::slider::{SLIDER_DRAGGED, SLIDER_PRESSED, SLIDER_RELEASED, SLIDER_REMOVED};
+use crate::view::draw_window;
 use crate::win::{from_wide, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
@@ -18,7 +18,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW};
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const TITLE: &str = "FrameTempo";
@@ -29,8 +29,11 @@ const TUNE_TIMER: usize = 2;
 const LIVE_MS: u32 = 200;
 const SAMPLING_MS: u32 = 15;
 const WAITING_MS: u32 = 1000;
-/// O item do menu, longe dos números dos jogos.
+/// Itens de menu, longe dos números dos jogos e dos modos.
 const CHOOSE_FILE: usize = 10_000;
+const REMOVE: usize = 10_001;
+/// A janela nasce com esta altura e logo se ajusta ao conteúdo.
+const FIRST_HEIGHT: f32 = 240.0;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -65,7 +68,6 @@ pub fn run() {
     unsafe {
         let mut message: MSG = std::mem::zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            track_hover(&message);
             if IsDialogMessageW(window, &message) == 0 {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
@@ -91,7 +93,7 @@ fn create_window() -> HWND {
             ..std::mem::zeroed()
         };
         RegisterClassExW(&definition);
-        let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
+        let (width, height) = ((WIDTH * scale).round() as i32, (FIRST_HEIGHT * scale).round() as i32);
         let mut work = RECT::default();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0);
         let (x, y) = (work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - height) / 2);
@@ -104,16 +106,14 @@ fn create_window() -> HWND {
         let theme = Rc::new(Theme::new(scale));
         THEME.set(theme.clone());
         let refresh_rate = refresh_rate();
-        let controls = Controls::create(window, &theme, &MODES.map(|(_, label, description)| (label, description)));
-        let games = controls.games;
-        let mut app = App::new(window, controls, theme, refresh_rate);
+        let mut app = App::new(window, Controls::create(window), theme, refresh_rate);
         app.connect();
         app.relayout();
         APP.set(Some(app));
 
         // Quem abre o programa pode pedir a janela minimizada.
         ShowWindow(window, SW_SHOWDEFAULT);
-        SetFocus(games);
+        with_app(|app| app.focus_selected());
         // O anel de foco só aparece quando o teclado entra em uso; o Windows o liga sozinho.
         let hide_focus = UIS_SET | (UISF_HIDEFOCUS | UISF_HIDEACCEL) << 16;
         send(window, WM_CHANGEUISTATE, hide_focus as WPARAM, 0);
@@ -133,37 +133,43 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             WM_COMMAND => command(window, wparam as u32 & 0xFFFF, (wparam as u32) >> 16),
             WM_NOTIFY => {
                 let header = &*(lparam as *const NMHDR);
-                if header.code == NM_CUSTOMDRAW && header.idFrom == DIAL_ID as usize {
-                    return paint_dial(&*(lparam as *const NMCUSTOMDRAW));
+                if header.code == NM_CUSTOMDRAW && header.idFrom >= FIRST_SLIDER as usize {
+                    return paint_slider(&*(lparam as *const NMCUSTOMDRAW));
                 }
                 if header.code == NM_CUSTOMDRAW && header.idFrom != 0 {
                     return paint_button(&*(lparam as *const NMCUSTOMDRAW));
                 }
             }
-            WM_DRAWITEM => {
-                paint_row(&*(lparam as *const DRAWITEMSTRUCT));
-                return 1;
-            }
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return control_background(message, wparam as HDC),
+            WM_CTLCOLOREDIT => return number_background(wparam as HDC, lparam as HWND),
             WM_PAINT => paint_window(window),
             WM_ERASEBKGND => return 1,
-            DIAL_PRESSED | DIAL_DRAGGED => {
-                let (x, y) = (f32::from(lparam as i16), f32::from((lparam >> 16) as i16));
-                let is_dragging = with_app(|app| {
-                    if message == DIAL_PRESSED {
-                        return app.press_dial(x, y);
-                    }
-                    app.drag_dial(x, y);
-                    true
-                });
-                return LRESULT::from(is_dragging == Some(true));
+            SLIDER_PRESSED => {
+                with_app(|app| app.press_row(row_of(wparam), i32::from(lparam as i16)));
             }
-            DIAL_RELEASED => {
-                with_app(App::release_dial);
+            SLIDER_DRAGGED => {
+                with_app(|app| app.drag_row(i32::from(lparam as i16)));
+            }
+            SLIDER_RELEASED => {
+                with_app(App::release_row);
+            }
+            SLIDER_REMOVED => {
+                with_app(|app| app.select(row_of(wparam)));
+                with_app(App::remove_selected);
             }
             WM_HSCROLL => {
                 let is_done = wparam as u32 & 0xFFFF == TB_ENDTRACK;
-                with_app(|app| if is_done { app.release_dial() } else { app.turn_dial_by_keyboard() });
+                let row = row_of(GetDlgCtrlID(lparam as HWND) as WPARAM);
+                with_app(|app| if is_done { app.release_row() } else { app.drag_row_by_keyboard(row) });
+            }
+            WM_MOUSEWHEEL => {
+                with_app(|app| app.scroll(if (wparam >> 16) as i16 > 0 { -1 } else { 1 }));
+            }
+            WM_CONTEXTMENU => {
+                let id = GetDlgCtrlID(wparam as HWND) as u32;
+                if (FIRST_SLIDER..FIRST_NUMBER).contains(&id) {
+                    with_app(|app| app.select(row_of(id as WPARAM)));
+                    open_mode_menu(window);
+                }
             }
             WM_TIMER if wparam == LIVE_TIMER => {
                 if let Some(is_live) = with_app(App::show_live_stats) {
@@ -192,7 +198,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 THEME.set(theme.clone());
                 with_app(|app| app.change_theme(theme));
                 let area = &*(lparam as *const RECT);
-                SetWindowPos(window, null_mut(), area.left, area.top, (WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowPos(window, null_mut(), area.left, area.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 with_app(App::relayout);
             }
             WM_DESTROY => PostQuitMessage(0),
@@ -202,44 +208,31 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
     }
 }
 
-fn command(window: HWND, id: u32, code: u32) {
-    match (id, code) {
-        (FPS, EN_CHANGE) => {
-            with_app(|app| app.fit_limit());
-        }
-        (FPS, EN_KILLFOCUS) => {
-            with_app(App::commit_fps);
-        }
-        (GAMES, LBN_SELCHANGE) => {
-            with_app(|app| app.select_row(send(app.list(), LB_GETCURSEL, 0, 0) as usize));
-        }
-        (id, BN_CLICKED) => click(window, id),
-        _ => {}
-    }
+fn row_of(slider_id: WPARAM) -> usize {
+    slider_id.saturating_sub(FIRST_SLIDER as usize)
 }
 
-fn click(window: HWND, id: u32) {
-    match id {
-        ENTER => press_enter(),
-        ADD => {
+fn command(window: HWND, id: u32, code: u32) {
+    match (id, code) {
+        (FIRST_NUMBER.., EN_SETFOCUS) => {
+            with_app(|app| app.select((id - FIRST_NUMBER) as usize));
+            // O clique que deu o foco ainda vai pôr o cursor no lugar dele; a seleção precisa vir depois.
+            // SAFETY: a mensagem não leva ponteiros.
+            unsafe { PostMessageW(GetDlgItem(window, id as i32), EM_SETSEL, 0, -1) };
+        }
+        (FIRST_NUMBER.., EN_KILLFOCUS) => {
+            with_app(|app| app.commit_number((id - FIRST_NUMBER) as usize));
+        }
+        (ENTER, _) => press_enter(),
+        (ADD, BN_CLICKED) => {
             let running = with_app(|app| app.running_candidates()).unwrap_or_default();
             if let Some(name) = ask_for_game(window, &running) {
                 with_app(|app| app.add_game(&name));
             }
         }
-        REMOVE => {
-            with_app(App::remove_selected);
-        }
-        TOGGLE => {
-            // SAFETY: só consulta um controle desta janela.
-            let is_checked = send(unsafe { GetDlgItem(window, TOGGLE as i32) }, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
-            with_app(|app| app.toggle_limit(is_checked));
-        }
-        NOTICE_ACTION => {
+        (MODE, BN_CLICKED) => open_mode_menu(window),
+        (NOTICE_ACTION, BN_CLICKED) => {
             with_app(App::act_on_notice);
-        }
-        FIRST_MODE.. => {
-            with_app(|app| app.choose_mode((id - FIRST_MODE) as usize));
         }
         _ => {}
     }
@@ -252,33 +245,16 @@ fn press_enter() {
     // SAFETY: só consulta o controle com foco nesta thread.
     let focused = unsafe { GetFocus() };
     match unsafe { GetDlgCtrlID(focused) } as u32 {
-        FPS => {
-            with_app(App::commit_fps);
+        // Sair do número o grava.
+        FIRST_NUMBER.. => {
+            with_app(|app| app.focus_selected());
+            with_app(|app| app.commit_number(app.selected_index()));
         }
-        GAMES | DIAL_ID | 0 => {}
+        FIRST_SLIDER.. | 0 => {}
         _ => {
             send(focused, BM_CLICK, 0, 0);
         }
     }
-}
-
-/// A lista do Windows não avisa por qual linha o mouse passa.
-fn track_hover(message: &MSG) {
-    if !matches!(message.message, WM_MOUSEMOVE | WM_MOUSELEAVE) {
-        return;
-    }
-    with_app(|app| {
-        let list = app.list();
-        if message.hwnd != list || message.message == WM_MOUSELEAVE {
-            return app.hover_row(None);
-        }
-        let found = send(list, LB_ITEMFROMPOINT, 0, message.lParam) as u32;
-        let is_outside = found >> 16 != 0;
-        app.hover_row((!is_outside).then_some((found & 0xFFFF) as usize));
-        let mut request = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: list, dwHoverTime: 0 };
-        // SAFETY: a estrutura vive até o fim da chamada.
-        unsafe { TrackMouseEvent(&mut request) };
-    });
 }
 
 // ---------- pintura ----------
@@ -293,22 +269,6 @@ fn paint_window(window: HWND) {
     }
 }
 
-fn paint_row(item: &DRAWITEMSTRUCT) {
-    if item.itemID == u32::MAX {
-        return;
-    }
-    let theme = theme();
-    let area = to_dips(&item.rcItem, theme.scale);
-    let is_selected = item.itemState & ODS_SELECTED != 0;
-    let has_focus = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
-    let painted = with_app(|app| {
-        buffered(item.hDC, item.rcItem, &theme, |p| draw_game_row(p, area, app, item.itemID as usize, is_selected, has_focus));
-    });
-    if painted.is_none() {
-        invalidate(item.hwndItem, None);
-    }
-}
-
 fn paint_button(draw: &NMCUSTOMDRAW) -> LRESULT {
     if draw.dwDrawStage != CDDS_PREPAINT {
         return CDRF_DODEFAULT as LRESULT;
@@ -318,8 +278,6 @@ fn paint_button(draw: &NMCUSTOMDRAW) -> LRESULT {
     let state = ButtonState {
         is_hot: has(CDIS_HOT),
         is_pressed: has(CDIS_SELECTED),
-        is_enabled: !has(CDIS_DISABLED),
-        is_marked: is_marked(button),
         shows_focus: has(CDIS_FOCUS) && shows_focus_rings(button),
     };
     let theme = theme();
@@ -332,39 +290,38 @@ fn shows_focus_rings(control: HWND) -> bool {
     send(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
 }
 
-fn paint_dial(draw: &NMCUSTOMDRAW) -> LRESULT {
+fn paint_slider(draw: &NMCUSTOMDRAW) -> LRESULT {
     if draw.dwDrawStage != CDDS_PREPAINT {
         return CDRF_DODEFAULT as LRESULT;
     }
-    let dial = draw.hdr.hwndFrom;
+    let slider = draw.hdr.hwndFrom;
     let mut area = RECT::default();
     // SAFETY: a área vive até o fim da chamada, e o foco é só consultado.
     let shows_focus = unsafe {
-        GetClientRect(dial, &mut area);
-        GetFocus() == dial && shows_focus_rings(dial)
+        GetClientRect(slider, &mut area);
+        GetFocus() == slider && shows_focus_rings(slider)
     };
     let theme = theme();
     let painted = with_app(|app| {
-        if app.is_connected() {
-            buffered(draw.hdc, area, &theme, |p| draw_dial(p, to_dips(&area, theme.scale), &app.dial_face(shows_focus)));
-        }
+        buffered(draw.hdc, area, &theme, |p| app.draw_row(p, to_dips(&area, theme.scale), row_of(draw.hdr.idFrom), shows_focus));
     });
     if painted.is_none() {
-        invalidate(dial, None);
+        invalidate(slider, None);
     }
     CDRF_SKIPDEFAULT as LRESULT
 }
 
-fn control_background(message: u32, dc: HDC) -> LRESULT {
+fn number_background(dc: HDC, number: HWND) -> LRESULT {
     thread_local! {
-        static BACKGROUNDS: (HBRUSH, HBRUSH) = (permanent_brush(CANVAS), permanent_brush(PANEL));
+        static BACKGROUND: HBRUSH = permanent_brush(CANVAS);
     }
+    let ink = if text_of(number) == OFF { MUTED } else { FOREGROUND };
     // SAFETY: `dc` é o do controle, válido durante a mensagem.
     unsafe {
-        SetTextColor(dc, FOREGROUND.gdi());
+        SetTextColor(dc, ink.gdi());
         SetBkColor(dc, CANVAS.gdi());
     }
-    BACKGROUNDS.with(|&(edit, list)| if message == WM_CTLCOLORLISTBOX { list } else { edit }) as LRESULT
+    BACKGROUND.with(|&brush| brush) as LRESULT
 }
 
 fn to_dips(area: &RECT, scale: f32) -> Rect {
@@ -410,12 +367,43 @@ fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
         AppendMenuW(menu, MF_STRING, CHOOSE_FILE, wide("Choose a file\u{2026}").as_ptr());
         let mut button = RECT::default();
         GetWindowRect(GetDlgItem(window, ADD as i32), &mut button);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_NONOTIFY, button.left, button.top - 4, 0, window, null());
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, button.left, button.bottom + 4, 0, window, null());
         DestroyMenu(menu);
         if chosen as usize == CHOOSE_FILE {
             return ask_for_file(window);
         }
         running.get((chosen as usize).checked_sub(1)?).cloned()
+    }
+}
+
+/// Os modos do jogo selecionado e, se ele tem perfil próprio, a remoção.
+fn open_mode_menu(window: HWND) {
+    let Some(Some((current, is_removable))) = with_app(|app| app.is_connected().then(|| (app.selected_mode(), !app.selected_game().is_global()))) else { return };
+    // SAFETY: o menu é destruído no fim, e os textos são copiados por ele.
+    let chosen = unsafe {
+        let menu = CreatePopupMenu();
+        for (i, (_, name, description)) in MODES.iter().enumerate() {
+            let check = if *name == current { MF_CHECKED } else { 0 };
+            AppendMenuW(menu, MF_STRING | check, i + 1, wide(&format!("{name}\t{description}")).as_ptr());
+        }
+        if is_removable {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            AppendMenuW(menu, MF_STRING, REMOVE, wide("Remove from the list\tDel").as_ptr());
+        }
+        let mut button = RECT::default();
+        GetWindowRect(GetDlgItem(window, MODE as i32), &mut button);
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_NONOTIFY, button.right, button.bottom + 4, 0, window, null());
+        DestroyMenu(menu);
+        chosen as usize
+    };
+    match chosen {
+        0 => {}
+        REMOVE => {
+            with_app(App::remove_selected);
+        }
+        mode => {
+            with_app(|app| app.choose_mode(mode - 1));
+        }
     }
 }
 

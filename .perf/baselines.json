@@ -10,6 +10,27 @@
         "profile": "release"
       },
       "metrics": {
+        "cap144.cpu_cycles_percent": {
+          "better": "lower",
+          "date": "2026-12-25T07:47:23.694Z",
+          "first": {
+            "date": "2026-12-25T07:47:23.694Z",
+            "median": 51.8,
+            "noise": 0.1482600000000021,
+            "ref": "67b6fdd-dirty"
+          },
+          "median": 51.8,
+          "noise": 0.1482600000000021,
+          "ref": "67b6fdd-dirty",
+          "samples": [
+            51.9,
+            51.6,
+            51.8,
+            51.6,
+            51.8
+          ],
+          "unit": "%"
+        },
         "cap144.cpu_percent": {
           "better": "lower",
           "date": "2026-12-24T22:52:54.509Z",
@@ -94,6 +115,27 @@
           ],
           "unit": "us"
         },
+        "cap280.cpu_cycles_percent": {
+          "better": "lower",
+          "date": "2026-12-25T07:47:23.694Z",
+          "first": {
+            "date": "2026-12-25T07:47:23.694Z",
+            "median": 100.1,
+            "noise": 0.2965200000000042,
+            "ref": "67b6fdd-dirty"
+          },
+          "median": 100.1,
+          "noise": 0.2965200000000042,
+          "ref": "67b6fdd-dirty",
+          "samples": [
+            99.9,
+            100.3,
+            100.3,
+            99.8,
+            100.1
+          ],
+          "unit": "%"
+        },
         "cap280.cpu_percent": {
           "better": "lower",
           "date": "2026-12-24T22:52:54.509Z",
@@ -177,6 +219,27 @@
             3.4
           ],
           "unit": "us"
+        },
+        "cap60.cpu_cycles_percent": {
+          "better": "lower",
+          "date": "2026-12-25T07:47:23.694Z",
+          "first": {
+            "date": "2026-12-25T07:47:23.694Z",
+            "median": 22.2,
+            "noise": 0.1482600000000021,
+            "ref": "67b6fdd-dirty"
+          },
+          "median": 22.2,
+          "noise": 0.1482600000000021,
+          "ref": "67b6fdd-dirty",
+          "samples": [
+            22.2,
+            22.3,
+            22.2,
+            22,
+            21.7
+          ],
+          "unit": "%"
         },
         "cap60.cpu_percent": {
           "better": "lower",

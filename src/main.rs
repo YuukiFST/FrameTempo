@@ -5,7 +5,7 @@
 mod app;
 mod buttons;
 mod controls;
-mod dial;
+
 mod frame;
 mod icons;
 mod installation;
@@ -15,6 +15,7 @@ mod paint;
 mod profiles;
 mod readings;
 mod settings;
+mod slider;
 mod tuning;
 mod view;
 mod win;

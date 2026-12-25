@@ -34,9 +34,6 @@ pub struct LimitSettings {
 }
 
 pub const MAXIMUM_LATENCY_CUT: i32 = 90;
-/// Acima disto o quadro já é tão curto que o corte quase não reduz a latência, e qualquer variação do jogo vira atraso:
-/// a 310 FPS, um corte alto derruba uma carga variável para 262.
-const FASTEST_TUNED_FPS: f64 = 200.0;
 
 impl LimitSettings {
     pub fn target_ms(&self) -> f64 {
@@ -47,15 +44,8 @@ impl LimitSettings {
         self.fps > 0.0 && self.mode == LimiterMode::FrontEdgeSync
     }
 
-    pub fn can_cut_latency(&self) -> bool {
-        self.is_precise() && self.fps <= FASTEST_TUNED_FPS
-    }
-
     /// Troca o limite mantendo o tempo que o jogo tem para montar o quadro.
     pub fn with_fps(self, fps: f64) -> Self {
-        if fps > FASTEST_TUNED_FPS {
-            return Self { fps, latency_cut: 0, ..self };
-        }
         if self.fps <= 0.0 || fps <= 0.0 || self.latency_cut == 0 {
             return Self { fps, ..self };
         }

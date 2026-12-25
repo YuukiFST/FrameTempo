@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <dwmapi.h>
+#include <intrin.h>
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -43,6 +44,9 @@ static double CpuSeconds() {
     auto seconds = [](FILETIME t) { return ((unsigned long long)t.dwHighDateTime << 32 | t.dwLowDateTime) / 1e7; };
     return seconds(kernel) + seconds(user);
 }
+
+// O relógio de CPU do Windows conta por tique de 15,6 ms e erra por dezenas de pontos numa carga periódica; os ciclos são exatos.
+static unsigned long long CpuCycles() { ULONG64 cycles = 0; QueryProcessCycleTime(GetCurrentProcess(), &cycles); return cycles; }
 
 extern "C" BOOL WINAPI K32GetProcessMemoryInfo(HANDLE, void*, DWORD);
 static double PrivateMb() {
@@ -93,6 +97,8 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     const BOOL dark = TRUE; DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     SetFullscreen(window, full);
     SetForegroundWindow(window);
+    // O Windows recusa o pedido quando outro programa acabou de receber entrada; restaurar a janela sempre a traz para a frente.
+    if (GetForegroundWindow() != window) { ShowWindow(window, SW_MINIMIZE); ShowWindow(window, SW_RESTORE); }
 
     PresentTrace trace;
     if (!trace.Start()) { MessageBoxW(nullptr, L"Run FrameTempo Bench as administrator. Windows only shows real frame timing to administrators.", L"FrameTempo Bench", MB_ICONERROR); return 1; }
@@ -103,10 +109,10 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     Workload workload(scenario, seed);
     const long long start = Now(), end = seconds > 0 ? start + static_cast<long long>(seconds * Frequency) : LLONG_MAX;
     long long nextUpdate = 0; double lastCpu = CpuSeconds(); long long lastCpuAt = start; double cpuPercent = 0;
-    size_t count = 0, runFrames = 0; long long runStart = start; RunInfo run;
+    size_t count = 0, runFrames = 0, unfocused = 0; long long runStart = start; RunInfo run;
     // CPU só da parte medida: a criação do dispositivo e o aquecimento não são do limitador.
     const long long measureFrom = start + static_cast<long long>(warmup * Frequency);
-    double measuredCpu = -1;
+    unsigned long long measuredCycles = 0, measuredTsc = 0;
     for (bool running = true; running && Now() < end; count++) {
         Frame f{}; f.input = Now();
         for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) {
@@ -114,7 +120,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
             TranslateMessage(&m); DispatchMessageW(&m);
         }
         if (!running) break;
-        if (measuredCpu < 0 && f.input >= measureFrom) measuredCpu = CpuSeconds();
+        if (!measuredTsc && f.input >= measureFrom) { measuredCycles = CpuCycles(); measuredTsc = __rdtsc(); }
         if (toggleFullscreen) { toggleFullscreen = false; full = !full; SetFullscreen(window, full); }
         if (resized) { resized = false; screen.Resize(); }
         if (restart) {
@@ -122,6 +128,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
         }
         if (f.input >= nextUpdate) {
             nextUpdate = f.input + Frequency / 5;
+            unfocused += GetForegroundWindow() != window;
             history.Match(trace.TakePresents());
             if (f.input - lastCpuAt > Frequency) {
                 const double cpu = CpuSeconds();
@@ -142,14 +149,14 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
         runFrames++;
     }
     const double cpuShare = CpuSeconds() / (Ms(Now() - start) / 1000) * 100;
-    const double measuredShare = measuredCpu < 0 ? 0 : (CpuSeconds() - measuredCpu) / (Ms(Now() - measureFrom) / 1000) * 100;
+    const double measuredShare = measuredTsc ? 100.0 * (CpuCycles() - measuredCycles) / (__rdtsc() - measuredTsc) : 0;
     Sleep(200);
     trace.Stop();
     history.Match(trace.TakePresents());
 
     if (!output) return 0;
     FILE* file; if (_wfopen_s(&file, output, L"w")) return 1;
-    fprintf(file, "# freq=%lld cpu_percent=%.1f start=%lld rendered=%zu measured_cpu=%.1f unmatched=%zu\n", Frequency, cpuShare, start, count, measuredShare, history.Unmatched());
+    fprintf(file, "# freq=%lld cpu_percent=%.1f start=%lld rendered=%zu measured_cpu=%.1f unmatched=%zu unfocused=%zu\n", Frequency, cpuShare, start, count, measuredShare, history.Unmatched(), unfocused);
     for (const Frame& f : history.Done()) fprintf(file, "%lld,%lld,%lld,%lld\n", f.input, f.presentCall, f.presentReturn, f.handoff);
     fclose(file);
     return 0;

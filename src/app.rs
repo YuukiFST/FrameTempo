@@ -1,15 +1,16 @@
 //! O estado do programa e o que cada ação do usuário faz com ele. Nada aqui abre janelas modais.
 
 use crate::controls::Controls;
-use crate::dial::DialRange;
+use crate::frame::resize;
 use crate::icons::{Icons, load_logo};
 use crate::installation::Installation;
-use crate::layout::{Content, ICON, LOGO, Layout};
+use crate::layout::{self, Content, ICON, LOGO, Layout};
 use crate::live::{LiveGame, SharedMemory};
 use crate::paint::{Theme, invalidate};
 use crate::profiles::{GLOBAL, Profiles};
 use crate::readings::Readings;
 use crate::settings::{LimitSettings, LimiterMode, RememberedLimits};
+use crate::slider::SliderRange;
 use crate::tuning::AutoTuner;
 use crate::win::{Error, Result};
 use std::rc::Rc;
@@ -17,24 +18,22 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
 mod latency;
-mod turning;
+mod rows;
 
-const MINIMUM_FPS: f64 = 1.0;
-const MAXIMUM_FPS: f64 = 1000.0;
 /// Programas de desktop também aparecem no RTSS, a poucos FPS.
 const SLOWEST_GAME_FPS: f64 = 15.0;
 
 pub const MODES: [(LimiterMode, &str, &str); 4] = [
-    (LimiterMode::FrontEdgeSync, "Precise", "Every frame on time. Latency tunes itself while you play."),
-    (LimiterMode::Async, "Async", "Lowest latency, but uneven frame times. RTSS default."),
-    (LimiterMode::BackEdgeSync, "Back edge", "Similar to Async. Try it if Precise stutters in a game."),
-    (LimiterMode::Reflex, "Reflex", "Limits through NVIDIA Reflex, in games that support it."),
+    (LimiterMode::FrontEdgeSync, "Precise", "Every frame on time"),
+    (LimiterMode::Async, "Async", "Lowest latency, uneven frames"),
+    (LimiterMode::BackEdgeSync, "Back edge", "Try it if Precise stutters"),
+    (LimiterMode::Reflex, "Reflex", "For games that support NVIDIA Reflex"),
 ];
 
 pub struct Game {
     pub name: String,
     pub settings: LimitSettings,
-    pub is_running: bool,
+    pub live: Option<Readings>,
 }
 
 impl Game {
@@ -44,14 +43,10 @@ impl Game {
 
     pub fn title(&self) -> &str {
         if self.is_global() {
-            return "All games";
+            return "All other games";
         }
         // O sufixo da Unreal se repete em muitos jogos e só toma o espaço do nome.
         [".exe", "-Win64-Shipping", "-WinGDK-Shipping"].iter().fold(&self.name, |name, suffix| without_suffix(name, suffix))
-    }
-
-    pub fn summary(&self) -> String {
-        if self.settings.fps > 0.0 { format!("{} FPS", format_fps(self.settings.fps)) } else { "No limit".to_owned() }
     }
 }
 
@@ -90,14 +85,13 @@ pub struct App {
     games: Vec<Game>,
     icons: Icons,
     logo: HICON,
-    dial_range: DialRange,
-    /// O limite enquanto o mostrador gira: cada gravação custa um quadro lento ao jogo, então só a última conta.
-    turning: Option<f64>,
+    range: SliderRange,
+    drag: Option<rows::Drag>,
     selected: usize,
-    pub hovered_row: Option<usize>,
+    first_row: usize,
+    /// A linha com um número que não vale.
+    failed_row: Option<usize>,
     pub layout: Layout,
-    pub readings: Readings,
-    has_fps_error: bool,
     pub notice: Option<Notice>,
 }
 
@@ -106,8 +100,8 @@ impl App {
         Self {
             logo: load_logo(theme.pixels(LOGO)),
             icons: Icons::new(theme.pixels(ICON)),
-            dial_range: DialRange::reaching(refresh_rate),
-            turning: None,
+            range: SliderRange::reaching(refresh_rate),
+            drag: None,
             window,
             controls,
             theme,
@@ -118,10 +112,9 @@ impl App {
             refresh_rate,
             games: Vec::new(),
             selected: 0,
-            hovered_row: None,
+            first_row: 0,
+            failed_row: None,
             layout: Layout::default(),
-            readings: Readings::default(),
-            has_fps_error: false,
             notice: None,
         }
     }
@@ -137,7 +130,8 @@ impl App {
         }
         installation.start_if_closed();
         self.reload(GLOBAL);
-        self.drop_harmful_cuts();
+        self.select(0);
+        self.upgrade_outdated_profiles();
         if crate::win::is_process_running("framepacer.exe") {
             self.show_notice("Close framepacer. Two limiters in the same game interfere with each other.", NoticeAction::Dismiss);
         }
@@ -147,31 +141,33 @@ impl App {
         !self.games.is_empty()
     }
 
-    pub fn list(&self) -> HWND {
-        self.controls.games
+    pub fn selected_index(&self) -> usize {
+        self.selected
     }
 
     pub fn selected_game(&self) -> &Game {
         &self.games[self.selected]
     }
 
-    pub fn games(&self) -> &[Game] {
-        &self.games
-    }
-
     pub fn logo(&self) -> HICON {
         self.logo
     }
 
-    pub fn icon_of(&self, game: &Game) -> Option<HICON> {
-        self.icons.find(&game.name)
+    /// Os números do jogo selecionado ou, se ele está fechado, os de outro que esteja aberto.
+    pub fn live_numbers(&self) -> Option<&str> {
+        let selected = self.games.get(self.selected).and_then(|game| game.live.as_ref());
+        selected.or_else(|| self.games.iter().find_map(|game| game.live.as_ref())).map(|live| live.numbers.as_str())
+    }
+
+    pub fn focus_selected(&self) {
+        self.controls.focus_row(self.selected);
     }
 
     // ---------- lista ----------
 
     /// Relê os perfis do disco, já que o próprio RTSS também pode alterá-los.
     pub fn reload_from_disk(&mut self) {
-        if self.is_connected() {
+        if self.is_connected() && self.drag.is_none() && !self.is_editing() {
             let selected = self.selected_game().name.clone();
             self.reload(&selected);
         }
@@ -187,34 +183,30 @@ impl App {
             self.icons.load(&game.name);
         }
         let titles: Vec<&str> = self.games.iter().map(Game::title).collect();
-        self.controls.fill_list(&titles, self.selected);
+        self.controls.name_rows(&titles);
+        self.failed_row = None;
+        self.scroll_to_selected();
         self.show_settings();
         self.show_live_stats();
     }
 
     fn read_games(&self) -> Result<Vec<Game>> {
         let Some(profiles) = &self.profiles else { return Ok(Vec::new()) };
-        std::iter::once(GLOBAL.to_owned())
-            .chain(profiles.list_games()?)
-            .map(|name| Ok(Game { settings: profiles.read(&name)?, name, is_running: false }))
-            .collect()
+        let mut names = profiles.list_games()?;
+        names.push(GLOBAL.to_owned());
+        names.into_iter().map(|name| Ok(Game { settings: profiles.read(&name)?, name, live: None })).collect()
     }
 
-    pub fn select_row(&mut self, row: usize) {
-        if row >= self.games.len() {
+    pub fn select(&mut self, index: usize) {
+        if index >= self.games.len() || index == self.selected {
             return;
         }
-        self.selected = row;
-        self.readings = Readings::default();
-        self.show_settings();
-        self.show_live_stats();
-    }
-
-    pub fn hover_row(&mut self, row: Option<usize>) {
-        if self.hovered_row != row {
-            self.hovered_row = row;
-            invalidate(self.controls.games, None);
-        }
+        self.controls.invalidate_row(self.selected);
+        self.selected = index;
+        self.controls.invalidate_row(index);
+        self.scroll_to_selected();
+        self.show_mode();
+        self.relayout();
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -265,7 +257,8 @@ impl App {
         match profiles.delete(&name) {
             Ok(backup) => {
                 self.reload(GLOBAL);
-                let text = format!("{title} was removed. It now follows the \u{201C}All games\u{201D} limit.");
+                self.focus_selected();
+                let text = format!("{title} was removed. It now follows \u{201C}All other games\u{201D}.");
                 self.show_notice(&text, NoticeAction::UndoRemoval { game: name, backup });
             }
             Err(error) => self.report(&error),
@@ -291,51 +284,24 @@ impl App {
         if settings.fps > 0.0 {
             self.remembered.remember(&self.games[self.selected].name, settings.fps);
         }
-        invalidate(self.controls.games, None);
+        self.failed_row = None;
         self.show_settings();
         self.show_live_stats();
     }
 
-    pub fn toggle_limit(&mut self, is_limited: bool) {
-        let game = self.selected_game();
-        if is_limited != (game.settings.fps > 0.0) {
-            let fps = if is_limited { self.last_limit_of(&game.name) } else { 0.0 };
-            self.apply(game.settings.with_fps(fps));
-        }
-    }
-
-    pub fn choose_mode(&mut self, index: usize) {
-        let settings = self.selected_game().settings;
-        if settings.mode != MODES[index].0 {
-            self.apply(LimitSettings { mode: MODES[index].0, ..settings });
-        }
-    }
-
-    pub fn commit_fps(&mut self) {
-        if !self.is_connected() || self.selected_game().settings.fps <= 0.0 {
-            return;
-        }
-        let settings = self.selected_game().settings;
-        match parse_fps(&self.controls.text(self.controls.fps)) {
-            Some(fps) => self.apply(settings.with_fps(fps)),
-            None => {
-                self.has_fps_error = true;
-                invalidate(self.controls.dial, None);
-            }
-        }
-    }
-
     fn show_settings(&mut self) {
-        let game = self.selected_game();
-        let is_limited = game.settings.fps > 0.0;
-        let fps = if is_limited { game.settings.fps } else { self.last_limit_of(&game.name) };
-        let mode = MODES.iter().position(|(mode, ..)| *mode == game.settings.mode);
-        self.controls.show_settings(is_limited, &format_fps(fps), mode);
-        self.dial_range = DialRange::reaching(fps.max(self.refresh_rate));
-        self.controls.show_on_dial(self.dial_range, fps);
-        self.turning = None;
-        self.has_fps_error = false;
+        self.show_limits();
+        self.show_mode();
         self.relayout();
+    }
+
+    fn show_mode(&self) {
+        self.controls.label_mode(self.selected_mode());
+    }
+
+    pub fn selected_mode(&self) -> &'static str {
+        let mode = self.games.get(self.selected).map(|game| game.settings.mode);
+        MODES.iter().find(|(other, ..)| Some(*other) == mode).map_or("", |(_, name, _)| name)
     }
 
     // ---------- ao vivo ----------
@@ -363,35 +329,22 @@ impl App {
                 self.icons.load(&self.games[index].name);
             }
         }
-        let mut has_changed = false;
-        for game in &mut self.games {
-            let is_running = !game.is_global() && running.iter().any(|live| live.executable.eq_ignore_ascii_case(&game.name));
-            has_changed |= std::mem::replace(&mut game.is_running, is_running) != is_running;
-        }
-        if has_changed {
-            invalidate(self.controls.games, None);
-        }
-
-        let selected = self.selected_game();
-        let live = if selected.is_global() {
-            running.into_iter().find(|live| live.fps >= SLOWEST_GAME_FPS && self.find(&live.executable).is_none())
-        } else {
-            running.into_iter().find(|live| live.executable.eq_ignore_ascii_case(&selected.name))
-        };
-        let (was_live, is_live) = (self.readings.is_live, live.is_some());
-        let readings = Readings::new(selected, live);
-        // Num jogo estável os números quase não mudam, e redesenhar os mesmos gastaria CPU dele.
-        if readings != self.readings {
-            if readings.live_fps != self.readings.live_fps {
-                invalidate(self.controls.dial, None);
+        let numbers = self.live_numbers().map(str::to_owned);
+        let other = running.iter().find(|live| live.fps >= SLOWEST_GAME_FPS && self.find(&live.executable).is_none());
+        for (index, game) in self.games.iter_mut().enumerate() {
+            let live = if game.is_global() { other } else { running.iter().find(|live| live.executable.eq_ignore_ascii_case(&game.name)) };
+            let live = live.map(|live| Readings::new(&game.settings, live));
+            // Num jogo estável os números quase não mudam, e redesenhar os mesmos gastaria CPU dele.
+            let has_moved = live.as_ref().map(|live| &live.recent_fps) != game.live.as_ref().map(|live| &live.recent_fps);
+            game.live = live;
+            if has_moved {
+                self.controls.invalidate_row(index);
             }
-            self.readings = readings;
-            self.invalidate_live();
         }
-        if was_live != is_live {
-            self.relayout();
+        if self.live_numbers() != numbers.as_deref() {
+            invalidate(self.window, Some(self.layout.caption.to_pixels(self.theme.scale)));
         }
-        is_live
+        !running.is_empty()
     }
 
     // ---------- avisos e arranjo ----------
@@ -401,7 +354,7 @@ impl App {
     }
 
     fn show_notice(&mut self, text: &str, action: NoticeAction) {
-        self.controls.set_text(self.controls.notice_action, action.label());
+        self.controls.label_notice_action(action.label());
         self.notice = Some(Notice { text: text.to_owned(), action });
         self.relayout();
     }
@@ -426,44 +379,34 @@ impl App {
     }
 
     pub fn change_theme(&mut self, theme: Rc<Theme>) {
-        self.controls.change_theme(&theme);
         self.logo = load_logo(theme.pixels(LOGO));
         self.icons.change_size(theme.pixels(ICON));
         for game in &self.games {
             self.icons.load(&game.name);
         }
         self.theme = theme;
+        if self.is_connected() {
+            self.show_limits();
+        }
     }
 
+    /// Rearruma tudo e ajusta a altura da janela ao conteúdo.
     pub fn relayout(&mut self) {
-        let is_connected = self.is_connected();
-        let content = Content {
-            is_connected,
-            title: if is_connected { self.selected_game().title() } else { "" },
-            mode_count: MODES.len(),
-            notice: self.notice.as_ref().map(|notice| notice.action.label()),
-        };
-        self.layout = Layout::new(&self.theme, &content);
-        let is_removable = is_connected && !self.selected_game().is_global();
-        let is_limited = is_connected && self.selected_game().settings.fps > 0.0;
-        self.controls.mark_add(is_connected && self.games.len() == 1);
-        self.controls.arrange(&self.layout, &self.theme, is_connected, is_limited, is_removable, self.readings.is_live);
+        self.arrange();
+        resize(self.window, self.layout.height, self.theme.scale);
         invalidate(self.window, None);
     }
 
-    fn invalidate_live(&self) {
-        invalidate(self.window, Some(self.layout.live.to_pixels(self.theme.scale)));
+    fn arrange(&mut self) {
+        let content = Content {
+            row_count: self.games.len(),
+            first_row: self.first_row,
+            mode: self.selected_mode(),
+            notice: self.notice.as_ref().map(|notice| layout::Notice { text: &notice.text, action: notice.action.label() }),
+        };
+        self.layout = Layout::new(&self.theme, &content);
+        self.controls.arrange(&self.layout, &self.theme);
     }
-}
-
-/// Aceita vírgula ou ponto e até três casas, como o RTSS guarda.
-fn parse_fps(text: &str) -> Option<f64> {
-    let text = text.trim().replace(',', ".");
-    if !text.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return None;
-    }
-    let fps: f64 = text.parse().ok()?;
-    (MINIMUM_FPS..=MAXIMUM_FPS).contains(&fps).then(|| (fps * 1000.0).round() / 1000.0)
 }
 
 fn without_suffix<'a>(name: &'a str, suffix: &str) -> &'a str {

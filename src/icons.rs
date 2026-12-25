@@ -1,13 +1,15 @@
 //! O ícone de cada jogo, tirado do próprio executável. O perfil do RTSS só guarda o nome do arquivo, então o caminho vem
 //! do jogo aberto, da escolha do usuário ou da lista de programas que o Windows já executou.
 
+use crate::paint::{Color, GameIcon, NEUTRAL_TINT};
 use crate::win::{from_wide, wide};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use windows_sys::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, ReleaseDC};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegEnumValueW, RegOpenKeyExW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, IMAGE_ICON, LR_SHARED, LoadImageW, PrivateExtractIconsW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO, IMAGE_ICON, LR_SHARED, LoadImageW, PrivateExtractIconsW};
 
 const RUN_PROGRAMS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
 const NAME_SUFFIX: &str = ".FriendlyAppName";
@@ -17,7 +19,7 @@ const UNREAL_FOLDER: &str = r"\Binaries\Win64\";
 pub struct Icons {
     size: i32,
     paths: HashMap<String, Vec<PathBuf>>,
-    icons: HashMap<String, Option<HICON>>,
+    icons: HashMap<String, Option<GameIcon>>,
 }
 
 impl Icons {
@@ -44,26 +46,26 @@ impl Icons {
         known.insert(0, path);
         if let Some(Some(icon)) = self.icons.remove(&key) {
             // SAFETY: o ícone é nosso, e ninguém o desenha fora desta thread.
-            unsafe { DestroyIcon(icon) };
+            unsafe { DestroyIcon(icon.handle) };
         }
     }
 
     pub fn load(&mut self, game: &str) {
         let key = game.to_lowercase();
         if !self.icons.contains_key(&key) {
-            let icon = self.paths.get(&key).into_iter().flatten().find_map(|path| extract(path, self.size));
+            let icon = self.paths.get(&key).into_iter().flatten().find_map(|path| extract(path, self.size)).map(|handle| GameIcon { handle, tint: tint_of(handle, self.size) });
             self.icons.insert(key, icon);
         }
     }
 
-    pub fn find(&self, game: &str) -> Option<HICON> {
+    pub fn find(&self, game: &str) -> Option<GameIcon> {
         self.icons.get(&game.to_lowercase()).copied().flatten()
     }
 
     fn release(&mut self) {
         for icon in self.icons.drain().filter_map(|(_, icon)| icon) {
             // SAFETY: cada ícone veio de `PrivateExtractIconsW` e sai do mapa aqui.
-            unsafe { DestroyIcon(icon) };
+            unsafe { DestroyIcon(icon.handle) };
         }
     }
 }
@@ -78,6 +80,41 @@ impl Drop for Icons {
 pub fn load_logo(size: i32) -> HICON {
     // SAFETY: o ícone 1 é o do próprio executável.
     unsafe { LoadImageW(GetModuleHandleW(null()), 1 as _, IMAGE_ICON, size, size, LR_SHARED) }
+}
+
+/// A média das cores do ícone, em que os pixels mais vivos pesam mais: o cinza de uma moldura não apaga a cor do jogo.
+fn tint_of(icon: HICON, size: i32) -> Color {
+    let mut pixels = vec![0u8; (size * size * 4) as usize];
+    // SAFETY: os dois bitmaps que `GetIconInfo` cria são liberados aqui, e `pixels` tem o tamanho que o cabeçalho pede.
+    unsafe {
+        let mut parts: ICONINFO = std::mem::zeroed();
+        if GetIconInfo(icon, &mut parts) == 0 {
+            return NEUTRAL_TINT;
+        }
+        let mut format: BITMAPINFO = std::mem::zeroed();
+        format.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: size, biHeight: size, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..format.bmiHeader };
+        let dc = GetDC(null_mut());
+        GetDIBits(dc, parts.hbmColor, 0, size as u32, pixels.as_mut_ptr().cast(), &mut format, DIB_RGB_COLORS);
+        ReleaseDC(null_mut(), dc);
+        DeleteObject(parts.hbmColor);
+        DeleteObject(parts.hbmMask);
+    }
+    let (mut sum, mut total) = ([0.0; 3], 0.0);
+    for pixel in pixels.as_chunks::<4>().0 {
+        let [blue, green, red, alpha] = pixel.map(f64::from);
+        let (brightest, darkest) = (red.max(green).max(blue), red.min(green).min(blue));
+        let weight = alpha * ((brightest - darkest) / 255.0).powi(2);
+        for (sum, channel) in sum.iter_mut().zip([red, green, blue]) {
+            *sum += channel * weight;
+        }
+        total += weight;
+    }
+    // Um ícone em preto e branco não tem cor a emprestar.
+    if total < f64::from(size * size) {
+        return NEUTRAL_TINT;
+    }
+    let [red, green, blue] = sum.map(|channel| (channel / total) as u8);
+    Color::from_rgb(red, green, blue)
 }
 
 fn key_of(path: &Path) -> String {

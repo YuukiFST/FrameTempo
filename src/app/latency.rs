@@ -1,6 +1,7 @@
 //! Grava o que o ajuste automático de latência decide.
 
-use super::{App, Game};
+use super::App;
+use crate::settings::LimitSettings;
 
 impl App {
     /// Uma leitura do ajuste automático. Devolve se há um jogo em medição, que pede leituras frequentes.
@@ -21,15 +22,21 @@ impl App {
             Ok(()) => game.settings.latency_cut = latency_cut,
             Err(error) => self.report(&error),
         }
-        self.invalidate_live();
     }
 
-    /// Versões antigas também ajustavam jogos rápidos demais para isso.
-    pub(super) fn drop_harmful_cuts(&mut self) {
-        let is_harmful = |game: &&Game| game.settings.is_precise() && game.settings.latency_cut > 0 && !game.settings.can_cut_latency();
-        let names: Vec<String> = self.games.iter().filter(is_harmful).map(|game| game.name.clone()).collect();
-        for name in names {
-            self.apply_latency_cut(&name, 0);
+    /// Os perfis da versão 1.0 recebem as esperas de hoje, e o corte volta a ser aprendido.
+    pub(super) fn upgrade_outdated_profiles(&mut self) {
+        let Some(profiles) = &self.profiles else { return };
+        let mut failure = None;
+        for game in self.games.iter_mut().filter(|game| profiles.is_outdated(&game.name)) {
+            let settings = LimitSettings { latency_cut: 0, ..game.settings };
+            match profiles.write(&game.name, &settings) {
+                Ok(()) => game.settings = settings,
+                Err(error) => failure = Some(error),
+            }
+        }
+        if let Some(error) = failure {
+            self.report(&error);
         }
     }
 }

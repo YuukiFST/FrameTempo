@@ -9,15 +9,14 @@ use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// O tamanho é fixo: o conteúdo não tem o que ganhar com mais espaço.
-pub const WIDTH: f32 = 920.0;
-pub const HEIGHT: f32 = 600.0;
-const CAPTION_HEIGHT: f32 = 44.0;
-const BUTTON_WIDTH: f32 = 44.0;
-const BUTTON_HEIGHT: f32 = 34.0;
+/// A largura é fixa; a altura segue o conteúdo.
+pub const WIDTH: f32 = 380.0;
+pub const CAPTION_HEIGHT: f32 = 38.0;
+const BUTTON_WIDTH: f32 = 40.0;
+const BUTTON_HEIGHT: f32 = 32.0;
 /// Do mais à esquerda ao mais à direita: o que o Windows entende por cada botão, o comando e o desenho.
 const BUTTONS: [(u32, u32, &str); 2] = [(HTMINBUTTON, SC_MINIMIZE, "\u{E921}"), (HTCLOSE, SC_CLOSE, "\u{E8BB}")];
-pub const BUTTONS_LEFT: f32 = WIDTH - BUTTON_WIDTH * BUTTONS.len() as f32;
+const BUTTONS_LEFT: f32 = WIDTH - BUTTON_WIDTH * BUTTONS.len() as f32;
 
 thread_local! {
     static HOVERED: Cell<u32> = const { Cell::new(0) };
@@ -32,6 +31,12 @@ pub fn remove_title_bar(window: HWND) {
         DwmExtendFrameIntoClientArea(window, &margins);
         SetWindowPos(window, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+}
+
+pub fn resize(window: HWND, height: f32, scale: f32) {
+    let pixels = |dips: f32| (dips * scale).round() as i32;
+    // SAFETY: só muda o tamanho da janela.
+    unsafe { SetWindowPos(window, std::ptr::null_mut(), 0, 0, pixels(WIDTH), pixels(height), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
 }
 
 fn button_area(index: usize) -> Rect {

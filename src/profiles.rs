@@ -16,11 +16,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub const GLOBAL: &str = "";
 const FRACTIONAL_DENOMINATOR: u32 = 1000;
 const UPDATE_SETTINGS_MESSAGE: u32 = WM_APP + 100;
+/// O `PassiveWaitLimit` que a versão 1.0 gravava.
+const OUTDATED_PASSIVE_WAIT: i32 = 250;
 const LATENCY_CUT_KEY: &str = "PreemptiveWaitThreshold";
 
 /// Espera do limitador medida em .perf: dorme até 500 us antes do alvo e só então gira a CPU.
-/// O padrão do RTSS gira por até 2000 us, com a mesma precisão.
-const PRECISE_WAIT: [(&str, i32); 3] = [("PassiveWaitLimit", 250), ("ActiveWaitLimit", 500), ("PassiveWaitThreshold", 100)];
+/// O padrão do RTSS gira por até 2000 us, com a mesma precisão. Sem dormir nos últimos 750 us, um corte de latência
+/// não estraga o ritmo: com 250, o erro p99 ia de 2 para mais de 100 us.
+const PRECISE_WAIT: [(&str, i32); 3] = [("PassiveWaitLimit", 750), ("ActiveWaitLimit", 500), ("PassiveWaitThreshold", 100)];
 
 /// Perfis dos codificadores de vídeo do RTSS, que dividem a pasta com os jogos.
 const ENCODER_SETTINGS: [&str; 5] = ["SaveMedia", "QSV", "VCE", "NVENC", "VCEAMF"];
@@ -75,13 +78,10 @@ impl Profiles {
 
     pub fn read(&self, game: &str) -> Result<LimitSettings> {
         call(self.load, game)?;
-        let (section, key, path) = (wide("Framerate"), wide(LATENCY_CUT_KEY), self.wide_path(game));
-        // SAFETY: os textos terminam em zero e vivem até o fim da chamada.
-        let latency_cut = unsafe { GetPrivateProfileIntW(section.as_ptr(), key.as_ptr(), 0, path.as_ptr()) };
         Ok(LimitSettings {
             fps: f64::from(self.get(c"FramerateLimit")?) / f64::from(self.get(c"FramerateLimitDenominator")?.max(1)),
             mode: LimiterMode::from_rtss(self.get(c"SyncLimiter")?),
-            latency_cut: latency_cut as i32,
+            latency_cut: self.read_key(game, LATENCY_CUT_KEY),
         })
     }
 
@@ -99,12 +99,19 @@ impl Profiles {
 
         // Chaves que a API de perfis não expõe; sem elas, o RTSS volta ao próprio padrão.
         let is_precise = settings.mode == LimiterMode::FrontEdgeSync;
+        // No Reflex quem espera é o driver, então estas chaves não valem lá.
+        let waits_in_rtss = settings.mode != LimiterMode::Reflex;
         for (key, value) in PRECISE_WAIT {
-            self.write_key(game, key, is_precise.then_some(value))?;
+            self.write_key(game, key, waits_in_rtss.then_some(value))?;
         }
         self.write_key(game, LATENCY_CUT_KEY, (is_precise && settings.latency_cut > 0).then_some(settings.latency_cut))?;
         self.notify_rtss();
         Ok(())
+    }
+
+    /// Se o perfil é da versão 1.0, cujas esperas e cortes de latência pioravam o ritmo.
+    pub fn is_outdated(&self, game: &str) -> bool {
+        PRECISE_WAIT.iter().all(|&(key, value)| self.read_key(game, key) == if key == "PassiveWaitLimit" { OUTDATED_PASSIVE_WAIT } else { value })
     }
 
     pub fn write_latency_cut(&self, game: &str, cut: i32) -> Result<()> {
@@ -125,6 +132,12 @@ impl Profiles {
         fs::write(self.path_of(game), backup).map_err(|e| Error(format!("Could not restore the profile: {e}")))?;
         self.notify_rtss();
         Ok(())
+    }
+
+    fn read_key(&self, game: &str, key: &str) -> i32 {
+        let (section, key, path) = (wide("Framerate"), wide(key), self.wide_path(game));
+        // SAFETY: os textos terminam em zero e vivem até o fim da chamada.
+        unsafe { GetPrivateProfileIntW(section.as_ptr(), key.as_ptr(), 0, path.as_ptr()) as i32 }
     }
 
     fn write_key(&self, game: &str, key: &str, value: Option<i32>) -> Result<()> {

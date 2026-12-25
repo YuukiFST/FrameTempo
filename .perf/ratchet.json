@@ -3,7 +3,7 @@
   "metrics": [
     {
       "id": "cap60.input_to_present_us",
-      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "latency_us_mean",
       "unit": "us",
       "better": "lower",
@@ -12,7 +12,7 @@
     },
     {
       "id": "cap60.pace_error_us_p50",
-      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "pace_error_us_p50",
       "unit": "us",
       "better": "lower",
@@ -21,7 +21,7 @@
     },
     {
       "id": "cap60.pace_error_us_p99",
-      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "pace_error_us_p99",
       "unit": "us",
       "better": "lower",
@@ -30,7 +30,7 @@
     },
     {
       "id": "cap60.cpu_percent",
-      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "game_cpu_percent",
       "unit": "%",
       "better": "lower",
@@ -38,8 +38,17 @@
       "minDelta": 6
     },
     {
+      "id": "cap60.cpu_cycles_percent",
+      "command": "node .perf/measure/bench.mjs --fps 60 --profile SyncLimiter=1,PreemptiveWaitThreshold=81,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "pick": "measured_cpu_percent",
+      "unit": "%",
+      "better": "lower",
+      "runs": 5,
+      "minDelta": 1
+    },
+    {
       "id": "cap144.input_to_present_us",
-      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "latency_us_mean",
       "unit": "us",
       "better": "lower",
@@ -48,7 +57,7 @@
     },
     {
       "id": "cap144.pace_error_us_p50",
-      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "pace_error_us_p50",
       "unit": "us",
       "better": "lower",
@@ -57,7 +66,7 @@
     },
     {
       "id": "cap144.pace_error_us_p99",
-      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "pace_error_us_p99",
       "unit": "us",
       "better": "lower",
@@ -66,7 +75,7 @@
     },
     {
       "id": "cap144.cpu_percent",
-      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "game_cpu_percent",
       "unit": "%",
       "better": "lower",
@@ -74,8 +83,17 @@
       "minDelta": 6
     },
     {
+      "id": "cap144.cpu_cycles_percent",
+      "command": "node .perf/measure/bench.mjs --fps 144 --profile SyncLimiter=1,PreemptiveWaitThreshold=54,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "pick": "measured_cpu_percent",
+      "unit": "%",
+      "better": "lower",
+      "runs": 5,
+      "minDelta": 1
+    },
+    {
       "id": "cap280.input_to_present_us",
-      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "latency_us_mean",
       "unit": "us",
       "better": "lower",
@@ -84,7 +102,7 @@
     },
     {
       "id": "cap280.pace_error_us_p50",
-      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "pace_error_us_p50",
       "unit": "us",
       "better": "lower",
@@ -93,7 +111,7 @@
     },
     {
       "id": "cap280.pace_error_us_p99",
-      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "pace_error_us_p99",
       "unit": "us",
       "better": "lower",
@@ -102,12 +120,21 @@
     },
     {
       "id": "cap280.cpu_percent",
-      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
       "pick": "game_cpu_percent",
       "unit": "%",
       "better": "lower",
       "runs": 5,
       "minDelta": 6
+    },
+    {
+      "id": "cap280.cpu_cycles_percent",
+      "command": "node .perf/measure/bench.mjs --fps 280 --profile SyncLimiter=1,PreemptiveWaitThreshold=13,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100",
+      "pick": "measured_cpu_percent",
+      "unit": "%",
+      "better": "lower",
+      "runs": 5,
+      "minDelta": 1
     },
     {
       "id": "idle.private_mb",

@@ -1,7 +1,7 @@
 // Mede um limitador de FPS com dist/FrameTempoBench.exe e imprime um JSON. Requer terminal de administrador e RTSS aberto.
 // node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Chave=valor,...] --fps 144 [--seconds 6] [--warmup 3] [--keep quadros.csv]
 //               [--scenario uniform|drift|gpu|step] [--seed 42]
-// frametempo: abre dist/FrameTempo.exe minimizado e deixa que ele se ajuste durante o aquecimento, que precisa de 8 s ou mais.
+// frametempo: abre dist/FrameTempo.exe minimizado e deixa que ele se ajuste durante o aquecimento, que precisa de 45 s para ele escolher o corte de latência.
 // framepacer: FRAMEPACER_DIR aponta para uma cópia descartável da pasta dele, cujo settings.ini é reescrito.
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -58,7 +58,7 @@ async function startFrameTempo() {
 }
 
 function profileText() {
-  if (options.limiter === "frametempo") options.profile = "SyncLimiter=1,PassiveWaitLimit=250,ActiveWaitLimit=500,PassiveWaitThreshold=100";
+  if (options.limiter === "frametempo") options.profile = "SyncLimiter=1,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100";
   else if (options.limiter !== "rtss") return "[Hooking]\r\nEnableHooking=0\r\n";
   const extra = options.profile.split(",").filter(Boolean).join("\r\n");
   return `[OSD]\r\nEnableOSD=0\r\n[Framerate]\r\nLimit=${fps}\r\nLimitDenominator=1\r\n${extra}\r\n[Hooking]\r\nEnableHooking=1\r\n`;
@@ -68,6 +68,9 @@ function analyze(csv) {
   const [header, ...lines] = csv.trim().split(/\r?\n/);
   const [, frequency, cpu, start] = header.match(/freq=(\d+) cpu_percent=([\d.]+) start=(\d+)/).map(Number);
   const [, measuredCpu, unmatched] = header.match(/measured_cpu=([\d.]+) unmatched=(\d+)/).map(Number);
+  // Fora de foco o FrameTempo não se ajusta, e o Windows trata o jogo de outro jeito.
+  const unfocused = Number(header.match(/unfocused=(\d+)/)[1]);
+  if (unfocused > 5) throw new Error(`O jogo ficou sem foco em ${unfocused} de ${Math.round(5 * (warmup + Number(options.seconds)))} verificações.`);
   const us = ticks => ticks / frequency * 1e6;
   const frames = lines.map(line => { const [input, , , handoff] = line.split(",").map(Number); return { input, handoff }; })
     .filter(f => f.input >= start + warmup * frequency);
