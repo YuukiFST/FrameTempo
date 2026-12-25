@@ -14,7 +14,7 @@ Limits the FPS of each game you choose, including games with anticheat where RTS
 The limit applies immediately and keeps working with FrameTempo closed, as long as RTSS is open.
 While open, FrameTempo uses about 4 MB of memory.
 
-**Not sure what to change?** Set the limit and leave the mode on **Precise**. Keep FrameTempo open the first few times you play, so it can lower the latency.
+**Not sure what to change?** Set the limit and leave the mode on **Precise**. Keep FrameTempo open while you play, so it can lower the latency.
 
 ## Settings
 
@@ -39,11 +39,12 @@ The mode belongs to the selected game. Click its name in the bottom right corner
 | Mode | What it does | When to use it |
 |---|---|---|
 | **Precise** (default) | Delivers every frame on time and lowers the latency on its own, also when the graphics card is at its limit | Almost always. Start here |
-| **Async** | Delivers each frame as soon as it is ready: the lowest latency, with uneven frames | Competitive games, if you prefer the fastest response over smooth motion |
+| **Async** | Delivers each frame as soon as it is ready: the lowest latency while the PC has room to spare, with uneven frames | Competitive games, if you prefer the fastest response over smooth motion |
 | **Back edge** | Another way for RTSS to time the wait. In our tests it performed almost the same as Async | Only if a game stutters in Precise |
-| **Reflex** | Leaves the wait to the NVIDIA driver. In our tests, pace and latency were almost the same as Async | Games that support NVIDIA Reflex, on an NVIDIA card, if you want it all the time. Precise already uses it by itself while the card is at its limit |
+| **Reflex** | Leaves the wait to the NVIDIA driver. In our tests it was close to Async, except with the card at its limit, where its latency is far lower | Games that support NVIDIA Reflex, on an NVIDIA card, if you want it all the time. Precise already uses it by itself while the card is at its limit |
 
 How much latency Async saves depends on the game: from 1.0 to 5.2 ms less than Precise in the [comparison](#comparing-limiters).
+With the graphics card at its limit it is the other way around: Async took 38.6 ms and Precise 11.5 ms.
 In RTSS itself, Precise appears as *front edge sync*.
 
 ### All other games
