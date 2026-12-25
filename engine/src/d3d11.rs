@@ -1,5 +1,6 @@
 //! Follows a Direct3D 11 game's frames on the graphics card.
 
+use crate::clock::now;
 use crate::gpu::{Fence, Timeline, Watcher};
 use std::collections::VecDeque;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -20,6 +21,8 @@ struct Marks {
     /// The frames the marks were last placed for.
     begun: u64,
     ended: u64,
+    /// When the game had sent all of it.
+    sent: i64,
     begin: ID3D11Query,
     end: ID3D11Query,
 }
@@ -37,6 +40,9 @@ pub struct D3D11Timeline {
     /// The next frame whose marks were not read yet, and where the one before it ended.
     unread: u64,
     last_end: Option<u64>,
+    /// When the last frames finished, by the processor's clock, and those `finished` still has to return.
+    finished_at: [(u64, i64); FRAMES_IN_FLIGHT],
+    finished: VecDeque<(u64, i64)>,
 }
 
 // SAFETY: used by one thread at a time, the one that presents, which is the one allowed to use the immediate context.
@@ -57,12 +63,19 @@ impl D3D11Timeline {
             device.cast::<ID3D11Device5>().ok()?.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut fence).ok()?;
             let fence = fence?;
             let watcher = Watcher::new(FrameFence(fence.clone()))?;
-            let marks = (0..FRAMES_IN_FLIGHT).map(|_| Some(Marks { begun: 0, ended: 0, begin: query(D3D11_QUERY_TIMESTAMP)?, end: query(D3D11_QUERY_TIMESTAMP)? })).collect::<Option<Vec<_>>>()?;
+            let marks = (0..FRAMES_IN_FLIGHT).map(|_| Some(Marks { begun: 0, ended: 0, sent: 0, begin: query(D3D11_QUERY_TIMESTAMP)?, end: query(D3D11_QUERY_TIMESTAMP)? })).collect::<Option<Vec<_>>>()?;
             let disjoint = query(D3D11_QUERY_TIMESTAMP_DISJOINT)?;
             // Only to learn the frequency of the card's clock.
             context.Begin(&disjoint);
             context.End(&disjoint);
-            Some(Self { context, fence, watcher, frame: 0, marks, ns_per_tick: None, disjoint, unread: 1, last_end: None })
+            Some(Self { context, fence, watcher, frame: 0, marks, ns_per_tick: None, disjoint, unread: 1, last_end: None, finished_at: Default::default(), finished: VecDeque::new() })
+        }
+    }
+
+    fn collect(&mut self) {
+        for finished in self.watcher.take() {
+            self.finished_at[finished.0 as usize % FRAMES_IN_FLIGHT] = finished;
+            self.finished.push_back(finished);
         }
     }
 
@@ -87,8 +100,9 @@ impl Timeline for D3D11Timeline {
 
     fn end(&mut self, frame: u64) -> bool {
         self.frame = frame;
+        let sent = now();
         let marks = &mut self.marks[frame as usize % FRAMES_IN_FLIGHT];
-        marks.ended = frame;
+        (marks.ended, marks.sent) = (frame, sent);
         // SAFETY: as in `begin`; the event lives as long as the watcher.
         unsafe {
             self.context.End(&marks.end);
@@ -99,10 +113,14 @@ impl Timeline for D3D11Timeline {
     }
 
     fn finished(&mut self) -> VecDeque<(u64, i64)> {
-        self.watcher.take()
+        self.collect();
+        std::mem::take(&mut self.finished)
     }
 
+    /// The card also stops between frames to draw the desktop, so the frame counts as late only from the end of the one before
+    /// until the game sent it.
     fn idle_ns(&mut self) -> Option<i64> {
+        self.collect();
         let ns_per_tick = match self.ns_per_tick {
             Some(ns) => ns,
             None => {
@@ -119,9 +137,13 @@ impl Timeline for D3D11Timeline {
             }
             let end: u64 = self.read(&marks.end)?;
             let begin: u64 = self.read(&marks.begin)?;
+            let (sent, before) = (marks.sent, self.unread - 1);
+            let (known, finished) = self.finished_at[before as usize % FRAMES_IN_FLIGHT];
             self.unread += 1;
-            if let Some(before) = self.last_end.replace(end) {
-                return Some((begin.saturating_sub(before) as f64 * ns_per_tick) as i64);
+            if let Some(last_end) = self.last_end.replace(end) {
+                let stopped = (begin.saturating_sub(last_end) as f64 * ns_per_tick) as i64;
+                let late = if known == before { (sent - finished).max(0) } else { 0 };
+                return Some(stopped.min(late));
             }
         }
         None

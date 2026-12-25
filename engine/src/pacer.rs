@@ -58,11 +58,13 @@ impl Queue {
     fn adjust(&mut self, idle: i64) {
         /// Until the first late frame, there is still the initial guess to get away from.
         const FIRST_RETURN: f64 = 0.01;
-        const RETURN: f64 = 0.001;
+        const RETURN: f64 = 0.0004;
+        /// Without it the lead would be back at the edge a few frames later, and one frame in 20 would come late.
+        const MARGIN: f64 = 0.4 * MS as f64;
         let largest = 2.0 * self.interval;
         let excess = idle as f64 - HANDOVER_NS;
         if excess > 0.0 {
-            (self.lead, self.has_settled) = (self.lead + excess, true);
+            (self.lead, self.has_settled) = (self.lead + excess + MARGIN, true);
         } else {
             self.lead *= 1.0 - if self.has_settled { RETURN } else { FIRST_RETURN };
         }

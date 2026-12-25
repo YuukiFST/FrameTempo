@@ -15,7 +15,7 @@ pub trait Timeline: Send {
     fn end(&mut self, frame: u64) -> bool;
     /// The frames finished since the last call: the number of the newest and when it finished.
     fn finished(&mut self) -> VecDeque<(u64, i64)>;
-    /// How long the card stood still between two frames, for a recent frame. Close to 0 while there is a queue.
+    /// How long the card stood still waiting for the game between two frames, for a recent frame. Close to 0 while there is a queue.
     fn idle_ns(&mut self) -> Option<i64>;
 }
 
