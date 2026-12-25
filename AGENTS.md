@@ -4,6 +4,22 @@ Limits the FPS of each game by configuring RTSS from outside; nothing of ours en
 Priorities, in order: steady FPS, latency, CPU. Optimize for people on 165 and 240 Hz monitors.
 `README.md` explains how it works, `DESIGN.md` rules the window. Everything in the repository is in English.
 
+## Goal: better than RTSS and framepacer
+
+The standing goal is for FrameTempo to beat both in every metric that can be beaten, and to keep improving.
+When a task is to improve FrameTempo or touches the limiter, work through these steps. In any other task, finish it and end with the best improvement you noticed.
+
+1. **Start from how the two work**, using [REA](https://github.com/morluto/rea) (the `rea` CLI, with Ghidra). Read the reports in `docs/analysis/` first (local, not in git), then use REA on what they leave open or on a version newer than theirs.
+   - **framepacer:** static analysis, decompiling included. Describe the method in your own words and write our own code. Leave its licensing code alone, and run it only from a licensed copy.
+   - **RTSS:** its license says "You may not decompile, disassemble or otherwise reverse engineer this product". Keep REA to what a file shows without disassembly (`inspect-artifact`, `inspect-native-exports`), and learn the behavior from the SDK, the help files, the shared memory and measurements.
+2. **Find the gap:** the metric where one of them wins, by how much in the README tables, and the mechanism behind it. Rank the ideas by gain in steady FPS, then latency, then CPU.
+3. **Choose the design that wins, whatever it takes.** Changing the stack, rewriting a part and adding or downloading a dependency are approved in advance; take it from its official source and say why it is needed.
+   Code of ours inside the game is the one exception: it gives up the anticheat advantage, so bring the user the expected gain and the risk first.
+4. **Prove it** with the row of the table below that matches, after the user's yes. Keep the change only if it improves a metric without making a higher priority one worse.
+5. **Record it:** the changelog, and "Already settled" for what did not work.
+
+The pass ends when an improvement is proven, or when every ranked idea has a written reason for being rejected. Say plainly when nothing is left.
+
 ## Measuring
 
 Default to no measurement: reading the code and building settle most changes.
@@ -34,7 +50,7 @@ FrameTempo learns for 30 s, so a shorter warmup measures plain front edge.
 
 ## Already settled
 
-Take these as known; reopen one only with new evidence.
+Start new ideas from here. Reopen one with new evidence, or when a different design removes the reason behind it.
 
 - **Every profile change costs the game one frame of about 48 ms**, the cost of RTSS rereading the profile. The per-game reload flag and the renderer keys were measured and do not reduce it, so change profiles rarely.
 - **framepacer waits like front edge** (static analysis and simulation). It is steadier only when the game barely reaches the limit, and loses 2 to 4 FPS there.
@@ -54,3 +70,4 @@ Publish only when the user says so; the tag is part of that yes.
 ## Keeping this file true
 
 In the same commit that settles a question, changes a tool or gets a correction from the user, update the line here that it affects. Replace the old line instead of adding a second one.
+Save each new analysis report in `docs/analysis/`.
