@@ -44,7 +44,6 @@ fn draw_settings(p: &Painter, app: &App) {
     p.round(l.settings, PANEL_RADIUS, PANEL);
     let fps_border = if app.fps_error.is_some() { DANGER } else if app.is_fps_focused() { ACCENT } else { BORDER };
     edit_frame(p, l.fps, fps_border);
-    p.round(l.preset_group, 8.0, CANVAS);
     let unit = if game.settings.fps > 0.0 { MUTED } else { DISABLED };
     p.text("FPS", Rect { w: l.fps.w - 12.0, ..l.fps }, Font::Small, unit, Align::Right);
     if let Some(error) = &app.fps_error {

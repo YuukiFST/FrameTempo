@@ -23,7 +23,6 @@ const GRAPH_MAXIMUM_HEIGHT: f32 = 240.0;
 /// O que muda o arranjo além do tamanho da janela.
 pub struct Content<'a> {
     pub is_connected: bool,
-    pub presets: &'a [String],
     pub modes: &'a [&'a str],
     pub has_fps_error: bool,
     pub has_timeline: bool,
@@ -44,8 +43,6 @@ pub struct Layout {
     /// Vai do rótulo até a chave: clicar no nome também liga e desliga.
     pub toggle: Rect,
     pub fps: Rect,
-    pub preset_group: Rect,
-    pub presets: Vec<Rect>,
     pub fps_error: Rect,
     pub mode_label: Rect,
     pub mode_group: Rect,
@@ -81,7 +78,6 @@ impl Layout {
         let settings_top = state.bottom() + EDGE;
         let fps = Rect::new(controls + SWITCH_WIDTH + 16.0, settings_top + PANEL_INSET, 128.0, FIELD);
         let toggle = Rect::new(text - SWITCH_MARGIN, fps.y, LABEL_LANE + SWITCH_WIDTH + 2.0 * SWITCH_MARGIN, FIELD);
-        let (preset_group, presets) = group(fps.right() + EDGE, fps.y + (FIELD - BUTTON) / 2.0, theme, content.presets.iter().map(String::as_str));
         let fps_error = Rect::new(fps.x, fps.bottom() + 4.0, text + text_wide - fps.x, CAPTION);
 
         let modes_top = if content.has_fps_error { fps_error.bottom() } else { fps.bottom() } + 12.0;
@@ -118,8 +114,6 @@ impl Layout {
             settings,
             toggle,
             fps,
-            preset_group,
-            presets,
             fps_error,
             mode_label,
             mode_group,

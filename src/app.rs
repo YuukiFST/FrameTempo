@@ -81,7 +81,6 @@ pub struct App {
     tuner: AutoTuner,
     remembered: RememberedLimits,
     refresh_rate: f64,
-    presets: Vec<f64>,
     games: Vec<Game>,
     /// Índices de `games` que passam pelo filtro, na ordem da lista.
     rows: Vec<usize>,
@@ -94,7 +93,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(window: HWND, controls: Controls, theme: Rc<Theme>, presets: Vec<f64>, refresh_rate: f64) -> Self {
+    pub fn new(window: HWND, controls: Controls, theme: Rc<Theme>, refresh_rate: f64) -> Self {
         Self {
             window,
             controls,
@@ -104,7 +103,6 @@ impl App {
             tuner: AutoTuner::new(),
             remembered: RememberedLimits::load(),
             refresh_rate,
-            presets,
             games: Vec::new(),
             rows: Vec::new(),
             selected: 0,
@@ -307,10 +305,6 @@ impl App {
         }
     }
 
-    pub fn choose_preset(&mut self, index: usize) {
-        self.apply(self.selected_game().settings.with_fps(self.presets[index]));
-    }
-
     pub fn choose_mode(&mut self, index: usize) {
         let settings = self.selected_game().settings;
         if settings.mode != MODES[index].0 {
@@ -338,8 +332,7 @@ impl App {
         let is_limited = game.settings.fps > 0.0;
         let fps = if is_limited { game.settings.fps } else { self.last_limit_of(&game.name) };
         let mode = MODES.iter().position(|(mode, ..)| *mode == game.settings.mode);
-        let preset = self.presets.iter().position(|&preset| is_limited && preset == fps);
-        self.controls.show_settings(is_limited, &format_fps(fps), preset, mode);
+        self.controls.show_settings(is_limited, &format_fps(fps), mode);
         self.fps_error = None;
         self.relayout();
     }
@@ -446,11 +439,9 @@ impl App {
 
     pub fn relayout(&mut self) {
         let (width, height) = self.controls.client_size(self.window, self.theme.scale);
-        let presets: Vec<String> = self.presets.iter().map(|&fps| format_fps(fps)).collect();
         let is_connected = self.is_connected();
         let content = Content {
             is_connected,
-            presets: &presets,
             modes: &MODES.map(|(_, label, _)| label),
             has_fps_error: self.fps_error.is_some(),
             has_timeline: is_connected && self.selected_game().settings.can_cut_latency(),
@@ -487,7 +478,7 @@ fn without_suffix<'a>(name: &'a str, suffix: &str) -> &'a str {
     }
 }
 
-pub fn format_fps(fps: f64) -> String {
+fn format_fps(fps: f64) -> String {
     let text = format!("{fps:.3}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

@@ -1,6 +1,6 @@
 //! A janela principal: recebe as mensagens do Windows e as entrega ao `App`.
 
-use crate::app::{App, MODES, format_fps};
+use crate::app::{App, MODES};
 use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
 use crate::paint::{CONTROL, FOREGROUND, PANEL, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
@@ -101,11 +101,9 @@ fn create_window() -> HWND {
         let theme = Rc::new(Theme::new(scale));
         THEME.set(theme.clone());
         let refresh_rate = refresh_rate();
-        let presets = presets(refresh_rate);
-        let labels: Vec<(String, bool)> = presets.iter().map(|&fps| (format_fps(fps), fps == refresh_rate)).collect();
-        let controls = Controls::create(window, &theme, &labels, &MODES.map(|(_, label, _)| label));
+        let controls = Controls::create(window, &theme, &MODES.map(|(_, label, _)| label));
         let games = controls.games;
-        let mut app = App::new(window, controls, theme, presets, refresh_rate);
+        let mut app = App::new(window, controls, theme, refresh_rate);
         app.connect();
         app.relayout();
         APP.set(Some(app));
@@ -227,9 +225,6 @@ fn click(window: HWND, id: u32) {
         }
         FIRST_MODE.. => {
             with_app(|app| app.choose_mode((id - FIRST_MODE) as usize));
-        }
-        FIRST_PRESET.. => {
-            with_app(|app| app.choose_preset((id - FIRST_PRESET) as usize));
         }
         _ => {}
     }
@@ -405,11 +400,4 @@ fn refresh_rate() -> f64 {
         let is_known = EnumDisplaySettingsW(null(), ENUM_CURRENT_SETTINGS, &mut mode) != 0 && mode.dmDisplayFrequency > 1;
         if is_known { f64::from(mode.dmDisplayFrequency) } else { 60.0 }
     }
-}
-
-fn presets(refresh_rate: f64) -> Vec<f64> {
-    let mut presets = vec![30.0, 60.0, 120.0, refresh_rate];
-    presets.sort_by(f64::total_cmp);
-    presets.dedup();
-    presets
 }

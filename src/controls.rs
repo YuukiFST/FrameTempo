@@ -21,7 +21,6 @@ pub const REMOVE: u32 = 104;
 pub const TOGGLE: u32 = 105;
 pub const FPS: u32 = 106;
 pub const NOTICE_ACTION: u32 = 107;
-pub const FIRST_PRESET: u32 = 200;
 pub const FIRST_MODE: u32 = 300;
 
 const FILTER_NAME: &str = "Filter games";
@@ -41,7 +40,6 @@ pub struct Controls {
     add: HWND,
     remove: HWND,
     toggle: HWND,
-    presets: Vec<HWND>,
     modes: Vec<HWND>,
     tooltip: HWND,
 }
@@ -58,7 +56,7 @@ pub fn look_of(id: u32) -> ButtonLook {
 
 impl Controls {
     /// A ordem de criação é a ordem da tecla Tab.
-    pub fn create(window: HWND, theme: &Theme, presets: &[(String, bool)], modes: &[&str]) -> Self {
+    pub fn create(window: HWND, theme: &Theme, modes: &[&str]) -> Self {
         let button = |text: &str, id: u32, style: i32| create(window, "Button", text, id, style as u32 | WS_TABSTOP);
         let push = |text: &str, id: u32| button(text, id, BS_PUSHBUTTON);
         let list_style = (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_TABSTOP | WS_VSCROLL;
@@ -71,7 +69,6 @@ impl Controls {
             remove: push("Remove", REMOVE),
             toggle: button("FPS limit", TOGGLE, BS_AUTOCHECKBOX),
             fps: named(window, "Edit", "FPS limit", FPS, edit_style),
-            presets: presets.iter().zip(FIRST_PRESET..).map(|((text, _), id)| push(text, id)).collect(),
             modes: modes
                 .iter()
                 .zip(FIRST_MODE..)
@@ -88,9 +85,6 @@ impl Controls {
         for control in [controls.games, controls.tooltip] {
             // SAFETY: o nome do tema termina em zero.
             unsafe { SetWindowTheme(control, wide("DarkMode_Explorer").as_ptr(), null()) };
-        }
-        for (control, _) in controls.presets.iter().zip(presets).filter(|(_, (_, is_refresh_rate))| *is_refresh_rate) {
-            controls.add_tip(*control, 0, "Your monitor's refresh rate");
         }
         for (index, tip) in READOUT_TIPS {
             controls.add_tip(null_mut(), index, tip);
@@ -127,7 +121,7 @@ impl Controls {
         place(self.remove, layout.remove, is_removable);
         place(self.toggle, layout.toggle, is_connected);
         place(self.fps, edit(layout.fps, 12.0, 40.0, 28.0), is_connected);
-        for (&control, &area) in self.presets.iter().zip(&layout.presets).chain(self.modes.iter().zip(&layout.modes)) {
+        for (&control, &area) in self.modes.iter().zip(&layout.modes) {
             place(control, area, is_connected);
         }
         place(self.notice_action, layout.notice_action, layout.notice_action.w > 0.0);
@@ -141,14 +135,9 @@ impl Controls {
         }
     }
 
-    pub fn show_settings(&self, is_limited: bool, fps: &str, preset: Option<usize>, mode: Option<usize>) {
+    pub fn show_settings(&self, is_limited: bool, fps: &str, mode: Option<usize>) {
         send(self.toggle, BM_SETCHECK, usize::from(is_limited), 0);
-        for &control in self.presets.iter().chain([&self.fps]) {
-            enable(control, is_limited);
-        }
-        for (i, &control) in self.presets.iter().enumerate() {
-            mark(control, preset == Some(i));
-        }
+        enable(self.fps, is_limited);
         self.set_text(self.fps, fps);
         for (i, &control) in self.modes.iter().enumerate() {
             send(control, BM_SETCHECK, usize::from(mode == Some(i)), 0);
