@@ -70,7 +70,7 @@ Requer o SDK do .NET 10 e, para o benchmark, o Visual Studio Build Tools 2022 co
 
 ```
 dotnet build src -c Release -o dist
-benchuild.cmd dist
+bench\build.cmd dist
 ```
 
 ## Como funciona
