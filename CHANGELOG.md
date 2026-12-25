@@ -2,11 +2,11 @@
 
 🟢 better, 🔴 worse. Measured with the included benchmark on a Ryzen 5 5500 and an RTX 3060.
 
-## Unreleased
+## 1.3.0 - 2026-12-25
 
 Games without an anticheat, on the new engine. Latency, pace and CPU as in the README:
 
-| | Situation | 1.2.1 | Now | |
+| | Situation | 1.2.1 | 1.3.0 | |
 |---|---|--:|--:|---|
 | Slow frame when the limit changes | 240, 165 and 60 FPS | 48 ms | none | 🟢 |
 | Pace error on screen (p99) | Variable load, 240 FPS | 1.2 ms | 0.1 ms | 🟢 -90% |
