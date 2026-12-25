@@ -53,7 +53,7 @@ Pick the one row that matches the change, run it once on the final code, and sto
 - **One limit is enough** unless the change depends on the frame time. Use 240, the tighter one. Use 165 and 240 for the README, and leave 60, 144 and 280 out.
 - **Compare with RTSS front edge** when judging pace, and add async only for the README.
 - **Reuse published numbers** while the code behind them is unchanged. A version bump or a documentation change needs no new run.
-- **🟢 in the README is only for a result that wins its row alone.** A tie gets no mark and does not count as a win.
+- **The README compares each mode with the RTSS mode of the same goal:** Precise with front edge, Async with async. 🟢 is better, 🔴 is worse, and a tie (up to 0.1 ms or 3 points of CPU, or rounds that overlap) has no mark and is not a win.
 - **Report what a run does not prove:** it is one PC, a synthetic game, a 164 Hz monitor and no VRR.
 
 What each tool is for: `ratchet.mjs` measures RTSS with fixed keys, so it catches changes in the waits but never in the tuning. `bench.mjs --limiter frametempo-rtss` is the one that exercises the tuning, `--limiter engine` the engine alone (`engine-async` in Async), `--limiter driver` the NVIDIA driver, and `--limiter frametempo` the app putting the engine in the game.
@@ -67,7 +67,7 @@ Build the engine with `--lib --examples`; `--examples` alone leaves the old DLL 
 Start new ideas from here. Reopen one with new evidence, or when a different design removes the reason behind it.
 
 - **On RTSS every profile change costs the game one frame of about 48 ms**, the cost of RTSS rereading the profile. The per-game reload flag and the renderer keys were measured and do not reduce it, so change profiles rarely.
-- **framepacer waits like front edge** (static analysis and simulation). It is steadier only when the game barely reaches the limit, and loses 2 to 4 FPS there.
+- **framepacer waits like front edge** (static analysis and simulation) for less CPU, and was only measured at 60, 144 and 280 FPS, in the first versions of the README. Measuring it again needs a licensed copy. It is steadier only when the game barely reaches the limit, and loses 2 to 4 FPS there.
 - **No limiter wins everything:** even delivery means waiting for the slowest frame, so async stays faster while the PC has room to spare, even with the engine inside the game.
 - **The spike load at 165 FPS cannot go below about 5.2 ms to Windows with as few late frames as front edge.** At 4.3 ms at least 0.295% are late, against 0.203%, even for a limiter that knows the load exactly. The proof is in `docs/analysis/spike-load-165-bound.md`.
 - **The NVIDIA driver's limiter** needs neither RTSS nor code in the game: the average FPS is exact, but it behaves like async, not front edge: 1.4 ms of pace error and 2.5 ms of latency in `uniform` at 240, and 38.7 ms in `saturated`. A test with constant work hides the uneven pace. It only takes whole numbers and reads its limit when the game opens. Each write takes about 21 ms.
