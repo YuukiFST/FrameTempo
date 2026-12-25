@@ -3,15 +3,16 @@
 use crate::d3d11::D3D11Timeline;
 use crate::d3d12::D3D12Timeline;
 use crate::gpu::Timeline;
-use crate::present::{Api, pace};
+use crate::present::{Api, let_go, pace};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use windows::Win32::Foundation::HMODULE;
+use std::time::Duration;
+use windows::Win32::Foundation::{E_ACCESSDENIED, HMODULE};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_MODE_DESC, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT_TEST, DXGI_SWAP_CHAIN_DESC, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGISwapChain, IDXGISwapChain1};
+use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT_TEST, DXGI_SWAP_CHAIN_DESC, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2, IDXGISwapChain, IDXGISwapChain1};
 use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
 use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP};
 use windows::core::{HRESULT, IUnknown, Interface, w};
@@ -19,16 +20,26 @@ use windows::core::{HRESULT, IUnknown, Interface, w};
 /// Positions in the table of functions every DXGI swap chain shares.
 const PRESENT: usize = 8;
 const PRESENT1: usize = 22;
+/// And in the table of the factories.
+const CREATE_SWAP_CHAIN: usize = 10;
+const CREATE_SWAP_CHAIN_FOR_HWND: usize = 15;
 
 type PresentCall = unsafe extern "system" fn(*mut c_void, u32, u32) -> HRESULT;
 type Present1Call = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void) -> HRESULT;
+type CreateCall = unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, *mut *mut c_void) -> HRESULT;
+type CreateForHwndCall = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const c_void, *const c_void, *mut c_void, *mut *mut c_void) -> HRESULT;
 
 static ORIGINAL_PRESENT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_PRESENT1: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL_CREATE: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL_CREATE_FOR_HWND: AtomicUsize = AtomicUsize::new(0);
+
 pub fn hook() -> windows::core::Result<()> {
-    let table = swap_chain_functions()?;
-    // SAFETY: the table belongs to dxgi.dll, which the engine keeps loaded, and each slot holds a function of the given type.
+    let (table, factory) = functions()?;
+    // SAFETY: the tables belong to dxgi.dll, which the engine keeps loaded, and each slot holds a function of the given type.
     unsafe {
+        replace(factory.add(CREATE_SWAP_CHAIN), create as *const () as usize, &ORIGINAL_CREATE)?;
+        replace(factory.add(CREATE_SWAP_CHAIN_FOR_HWND), create_for_hwnd as *const () as usize, &ORIGINAL_CREATE_FOR_HWND)?;
         replace(table.add(PRESENT), present as *const () as usize, &ORIGINAL_PRESENT)?;
         replace(table.add(PRESENT1), present1 as *const () as usize, &ORIGINAL_PRESENT1)
     }
@@ -46,9 +57,9 @@ pub unsafe fn replace(slot: *mut usize, function: usize, original: &AtomicUsize)
     }
 }
 
-/// Creates a swap chain nobody sees, only to find the functions.
-fn swap_chain_functions() -> windows::core::Result<*mut usize> {
-    // SAFETY: plain creation calls; everything created here is released before returning, and the table outlives it.
+/// Creates a swap chain nobody sees, only to find its functions and those of its factory.
+fn functions() -> windows::core::Result<(*mut usize, *mut usize)> {
+    // SAFETY: plain creation calls; everything created here is released before returning, and the tables outlive it.
     unsafe {
         let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("FrameTempo"), WS_POPUP, 0, 0, 8, 8, None, None, None, None)?;
         let description = DXGI_SWAP_CHAIN_DESC {
@@ -66,9 +77,12 @@ fn swap_chain_functions() -> windows::core::Result<*mut usize> {
             // Present1 only exists in the table of the newer interface.
             swap_chain.ok_or_else(windows::core::Error::empty)?.cast::<IDXGISwapChain1>()
         };
-        let table = create(D3D_DRIVER_TYPE_WARP).or_else(|_| create(D3D_DRIVER_TYPE_HARDWARE)).map(|swap_chain| *Interface::as_raw(&swap_chain).cast::<*mut usize>());
+        let tables = create(D3D_DRIVER_TYPE_WARP).or_else(|_| create(D3D_DRIVER_TYPE_HARDWARE)).and_then(|swap_chain| {
+            let factory: IDXGIFactory2 = swap_chain.GetParent()?;
+            Ok((*swap_chain.as_raw().cast::<*mut usize>(), *factory.as_raw().cast::<*mut usize>()))
+        });
         let _ = DestroyWindow(window);
-        table
+        tables
     }
 }
 
@@ -88,6 +102,41 @@ unsafe extern "system" fn present1(swap_chain: *mut c_void, sync: u32, flags: u3
         return unsafe { original(swap_chain, sync, flags, parameters) };
     }
     pace(swap_chain as usize, || follow(swap_chain), || unsafe { original(swap_chain, sync, flags, parameters) })
+}
+
+unsafe extern "system" fn create(factory: *mut c_void, device: *mut c_void, description: *const c_void, swap_chain: *mut *mut c_void) -> HRESULT {
+    // SAFETY: as in `present`.
+    let original: CreateCall = unsafe { std::mem::transmute(ORIGINAL_CREATE.load(Ordering::Acquire)) };
+    unsafe { create_with(swap_chain, || original(factory, device, description, swap_chain)) }
+}
+
+unsafe extern "system" fn create_for_hwnd(factory: *mut c_void, device: *mut c_void, window: *mut c_void, description: *const c_void, full_screen: *const c_void, output: *mut c_void, swap_chain: *mut *mut c_void) -> HRESULT {
+    // SAFETY: as in `present`.
+    let original: CreateForHwndCall = unsafe { std::mem::transmute(ORIGINAL_CREATE_FOR_HWND.load(Ordering::Acquire)) };
+    unsafe { create_with(swap_chain, || original(factory, device, window, description, full_screen, output, swap_chain)) }
+}
+
+/// A window has one swap chain at a time, and Direct3D 11 only destroys the old one for good with its device, which the engine
+/// may be the last to hold.
+unsafe fn create_with(swap_chain: *mut *mut c_void, original: impl Fn() -> HRESULT) -> HRESULT {
+    /// In milliseconds. The watcher's thread lets go of the device a moment after the rest.
+    const LONGEST_RELEASE: u32 = 50;
+    let mut result = original();
+    if result == E_ACCESSDENIED && let_go(|_| true) {
+        for _ in 0..LONGEST_RELEASE {
+            result = original();
+            if result != E_ACCESSDENIED {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    } else if result.is_ok() && !swap_chain.is_null() {
+        // SAFETY: DXGI has just written the new swap chain there.
+        let created = unsafe { *swap_chain } as usize;
+        // The address of a destroyed swap chain, now on a device that may be another.
+        let_go(|limited| limited == created);
+    }
+    result
 }
 
 fn follow(swap_chain: *mut c_void) -> (Api, Option<Box<dyn Timeline>>) {

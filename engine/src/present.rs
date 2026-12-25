@@ -82,6 +82,14 @@ fn change_vulkan(change: impl FnOnce(&mut Option<Paced>)) {
     }
 }
 
+/// Releases everything of the limited Direct3D swap chain if `is_gone` recognizes it, and returns whether it did. Leaves alone one
+/// that is presenting right now, perhaps on this very thread.
+pub fn let_go(is_gone: impl Fn(usize) -> bool) -> bool {
+    guarded(|| {
+        PACED.try_lock().is_ok_and(|mut paced| !IS_VULKAN.load(Ordering::Acquire) && paced.take_if(|paced| is_gone(paced.swap_chain)).is_some())
+    })
+}
+
 /// Stops limiting the swap chain a Vulkan driver presents with, now that the Vulkan calls themselves are seen.
 pub fn dismiss_driver() {
     if IS_DRIVERS.load(Ordering::Acquire)
