@@ -5,10 +5,13 @@ use crate::gpu::Timeline;
 use crate::pacer::Pacer;
 use crate::{publish, vulkan, wanted_period};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, TryLockError};
+use std::time::Duration;
 
 static PACED: Mutex<Option<Paced>> = Mutex::new(None);
+/// The swap chain `PACED` is about. Apart from it so that it can change during a Present, even from the thread that presents.
+static LIMITED: AtomicUsize = AtomicUsize::new(0);
 /// Set when the engine failed inside this game: from then on it only passes calls along.
 static IS_BROKEN: AtomicBool = AtomicBool::new(false);
 /// Whether the limited swap chain is a Vulkan one, and whether it is the Direct3D one a Vulkan driver presents with.
@@ -27,7 +30,6 @@ pub enum Api {
 
 /// The swap chain being limited. A game can have others, such as a launcher's or a tool window's.
 struct Paced {
-    swap_chain: usize,
     api: Api,
     pacer: Pacer,
     last_present: i64,
@@ -57,28 +59,32 @@ pub fn pace<T>(swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn 
     result
 }
 
-/// Gives the pace of `old` to `new`, the swap chain that takes its place.
+/// Gives the pace of `old` to `new`, the Vulkan swap chain that takes its place. Never waits for a Present that is under way: the
+/// window's messages can bring the thread that presents here.
 pub fn rename(old: usize, new: usize) {
-    change_vulkan(|paced| {
-        if let Some(paced) = paced.as_mut().filter(|paced| paced.swap_chain == old) {
-            paced.swap_chain = new;
-        }
-    });
+    if IS_VULKAN.load(Ordering::Acquire) {
+        let _ = LIMITED.compare_exchange(old, new, Ordering::AcqRel, Ordering::Relaxed);
+    }
 }
 
-/// Releases everything of the limited swap chain if `is_gone` recognizes it.
-pub fn forget(is_gone: impl Fn(usize) -> bool) {
-    change_vulkan(|paced| drop(paced.take_if(|paced| is_gone(paced.swap_chain))));
-}
-
+/// Releases everything of the limited Vulkan swap chain if `is_gone` recognizes it.
 /// Waits for a Present that is under way, which is only safe with Vulkan: a Direct3D one can be waiting for this very
 /// thread when Direct3D runs on top of Vulkan, as in DXVK.
-fn change_vulkan(change: impl FnOnce(&mut Option<Paced>)) {
-    if IS_VULKAN.load(Ordering::Acquire) {
+pub fn forget(is_gone: impl Fn(usize) -> bool) {
+    while IS_VULKAN.load(Ordering::Acquire) {
+        let mut paced = match PACED.try_lock() {
+            Ok(paced) => paced,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+        };
         guarded(|| {
-            change(&mut PACED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            drop(paced.take_if(|_| is_gone(LIMITED.load(Ordering::Acquire))));
             true
         });
+        return;
     }
 }
 
@@ -86,7 +92,7 @@ fn change_vulkan(change: impl FnOnce(&mut Option<Paced>)) {
 /// that is presenting right now, perhaps on this very thread.
 pub fn let_go(is_gone: impl Fn(usize) -> bool) -> bool {
     guarded(|| {
-        PACED.try_lock().is_ok_and(|mut paced| !IS_VULKAN.load(Ordering::Acquire) && paced.take_if(|paced| is_gone(paced.swap_chain)).is_some())
+        PACED.try_lock().is_ok_and(|mut paced| !IS_VULKAN.load(Ordering::Acquire) && paced.take_if(|_| is_gone(LIMITED.load(Ordering::Acquire))).is_some())
     })
 }
 
@@ -115,18 +121,20 @@ fn before(paced: &mut Option<Paced>, swap_chain: usize, follow: impl FnOnce() ->
     let time = now();
     if paced.as_ref().is_none_or(|paced| time - paced.last_present > ABANDONED.max(4 * period)) {
         let (api, timeline) = follow();
-        IS_VULKAN.store(api == Api::Vulkan, Ordering::Release);
         IS_DRIVERS.store(api != Api::Vulkan && vulkan::is_driver_calling(), Ordering::Release);
         match paced {
             // After such a pause the address can belong to a new swap chain, on another device.
-            Some(paced) if paced.swap_chain == swap_chain => {
+            Some(paced) if LIMITED.load(Ordering::Acquire) == swap_chain => {
                 paced.api = api;
                 paced.pacer.follow(timeline);
             }
-            _ => *paced = Some(Paced { swap_chain, api, pacer: Pacer::new(timeline), last_present: time }),
+            _ => *paced = Some(Paced { api, pacer: Pacer::new(timeline), last_present: time }),
         }
+        LIMITED.store(swap_chain, Ordering::Release);
+        // Only now: until the old one is released, a Vulkan device it uses cannot be destroyed.
+        IS_VULKAN.store(api == Api::Vulkan, Ordering::Release);
     }
-    let Some(paced) = paced.as_mut().filter(|paced| paced.swap_chain == swap_chain) else { return false };
+    let Some(paced) = paced.as_mut().filter(|_| LIMITED.load(Ordering::Acquire) == swap_chain) else { return false };
     paced.last_present = time;
     paced.pacer.before_present(period);
     true
