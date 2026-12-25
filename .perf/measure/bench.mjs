@@ -4,7 +4,8 @@
 // frametempo: opens dist/FrameTempo.exe minimized, or the one in FRAMETEMPO, and it puts its own engine in the game about 5 s after it opens.
 // frametempo-rtss: the same on the RTSS path, which tunes itself during the warmup: it must be 45 s for it to choose the latency cut.
 // engine: puts engine/target/release/FrameTempoEngine64.dll straight in the game, without FrameTempo.exe (cargo build --release --lib --examples in engine).
-//   --then 10=240,15=60 changes the limit that many seconds after the measured part starts, and adds limit_change_worst.
+//   --then 10=240,15=60 changes the limit that many seconds after the measured part starts, and adds limit_change_worst: the longest frame around the
+//   changes, as a multiple of the longer of the two periods.
 // PRESENTMON points to the PresentMon 2 console executable and adds the screen_* columns: pace and latency up to the screen, not just up to Windows.
 // framepacer: FRAMEPACER_DIR points to a disposable copy of its folder, whose settings.ini is rewritten.
 import { spawn, spawnSync } from "node:child_process";
@@ -110,6 +111,13 @@ function analyze(csv) {
   if (frames.length < 100) throw new Error(`Only ${frames.length} frames measured.`);
   const intervals = frames.slice(1).map((f, i) => us(f.handoff - frames[i].handoff));
   const errors = intervals.map(value => Math.abs(value - 1e6 / fps));
+  // The tool counts from when it found the game, so the moment is known to about a second.
+  const changes = options.then.split(",").filter(Boolean).map(change => change.split("=").map(Number));
+  const worstChange = changes.map(([second, to], i) => {
+    const slowest = 1e6 / Math.min(to, i ? changes[i - 1][1] : fps);
+    const around = frames.slice(1).map((f, j) => ({ at: us(f.handoff - start) / 1e6 - warmup, length: intervals[j] })).filter(f => Math.abs(f.at - second) < 1.5);
+    return Math.max(...around.map(f => f.length)) / slowest;
+  });
   // How far the image moves from the time the game simulated between two frames: this is the visible judder.
   const animation = frames.slice(1).map((f, i) => Math.abs(us((f.handoff - frames[i].handoff) - (f.input - frames[i].input))));
   const latency = frames.map(f => us(f.handoff - f.input));
@@ -121,6 +129,7 @@ function analyze(csv) {
     latency_us_p50: round(percentile(latency, 50)), late_percent: round(100 * intervals.filter(v => v > 1e6 / fps + 500).length / intervals.length, 2),
     animation_error_us_p50: round(percentile(animation, 50), 1), animation_error_us_p99: round(percentile(animation, 99), 1),
     game_cpu_percent: round(cpu), measured_cpu_percent: measuredCpu, unmatched, frames: frames.length,
+    ...changes.length && { limit_change_worst: round(Math.max(...worstChange), 2) },
   };
 }
 

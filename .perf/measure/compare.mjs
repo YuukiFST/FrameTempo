@@ -1,4 +1,5 @@
-// Compares FrameTempo with framepacer and every RTSS mode in interleaved rounds, rotating the order, and prints the median of each. framepacer only takes part when FRAMEPACER_DIR is set.
+// Compares FrameTempo with framepacer and every RTSS mode in interleaved rounds, rotating the order, and prints the median of each. framepacer only takes part when FRAMEPACER_DIR is set,
+// and a previous FrameTempo.exe when PREVIOUS points to it.
 // Two rounds that agree are enough; only a load where they disagree gets a third. The full run is for a release (about 25 minutes);
 // for a single change, one load at one limit is enough: --scenario uniform --fps 240.
 // node compare.mjs [--rounds 2] [--fps 165,240] [--scenario uniform,drift,gpu,saturated] [--seconds 10] [--only "FrameTempo,RTSS front edge"]
@@ -13,6 +14,9 @@ const { values: options } = parseArgs({ options: {
 // The RTSS modes keep the factory waits, as for someone who picks them in its own window.
 const variants = {
   "FrameTempo": ["--limiter", "frametempo"],
+  "FrameTempo on RTSS": ["--limiter", "frametempo-rtss"],
+  // Another version of it, to see what changed. Those without an engine always go through RTSS.
+  ...process.env.PREVIOUS && { "FrameTempo before": ["--limiter", "frametempo-rtss"] },
   ...process.env.FRAMEPACER_DIR && { "framepacer": ["--limiter", "framepacer"] },
   "RTSS async": ["--limiter", "rtss", "--profile", "SyncLimiter=0"],
   "RTSS front edge": ["--limiter", "rtss", "--profile", "SyncLimiter=1"],
@@ -36,7 +40,8 @@ for (const scenario of options.scenario.split(",")) for (const fps of limits(sce
     for (let i = 0; i < limiters.length; i++) {
       const limiter = limiters[(i + round) % limiters.length];
       const run = measure(process.execPath, [bench, ...variants[limiter], "--fps", fps, "--scenario", scenario,
-        "--seed", String(round + 1), "--warmup", limiter === "FrameTempo" || scenario === "drift" ? WARMUP : STATIONARY_WARMUP, "--seconds", options.seconds], { encoding: "utf8" });
+        "--seed", String(round + 1), "--warmup", limiter.startsWith("FrameTempo") || scenario === "drift" ? WARMUP : STATIONARY_WARMUP, "--seconds", options.seconds],
+        { encoding: "utf8", env: { ...process.env, ...limiter === "FrameTempo before" && { FRAMETEMPO: process.env.PREVIOUS } } });
       if (run.status !== 0) throw new Error(run.stderr);
       runs[limiter].push(JSON.parse(run.stdout));
     }

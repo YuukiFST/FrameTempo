@@ -65,9 +65,16 @@ fn before(paced: &mut Option<Paced>, swap_chain: usize, follow: impl FnOnce() ->
     /// How long the limited swap chain can go without a frame before another takes its place.
     const ABANDONED: i64 = 500 * MS;
     let time = now();
-    if paced.as_ref().is_none_or(|paced| paced.swap_chain != swap_chain && time - paced.last_present > ABANDONED) {
+    if paced.as_ref().is_none_or(|paced| time - paced.last_present > ABANDONED) {
         let (api, timeline) = follow();
-        *paced = Some(Paced { swap_chain, api, pacer: Pacer::new(timeline), last_present: time });
+        match paced {
+            // After such a pause the address can belong to a new swap chain, on another device.
+            Some(paced) if paced.swap_chain == swap_chain => {
+                paced.api = api;
+                paced.pacer.follow(timeline);
+            }
+            _ => *paced = Some(Paced { swap_chain, api, pacer: Pacer::new(timeline), last_present: time }),
+        }
     }
     let Some(paced) = paced.as_mut().filter(|paced| paced.swap_chain == swap_chain) else { return false };
     paced.last_present = time;

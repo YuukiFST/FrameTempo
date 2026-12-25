@@ -16,6 +16,9 @@ const LARGEST_DEBT: i64 = 2;
 /// How long the card takes to go from one frame to the next that is already there. More than this, it was waiting for the game.
 const HANDOVER_NS: f64 = 40.0 * US as f64;
 
+/// Windows lets a game queue 16 frames at most. With more than that waiting, the card stopped answering, as when the driver restarts.
+const LARGEST_QUEUE: usize = 16;
+
 struct Pending {
     frame: u64,
     scheduled: i64,
@@ -37,6 +40,10 @@ struct Queue {
 }
 
 impl Queue {
+    fn new() -> Self {
+        Self { finished_at: 0, finished_frame: 0, interval: 0.0, lead: f64::MAX, has_settled: false }
+    }
+
     fn finish(&mut self, frame: u64, at: i64) {
         const SMOOTHING: f64 = 0.1;
         if self.finished_frame > 0 && frame > self.finished_frame {
@@ -107,7 +114,7 @@ impl Pacer {
         Self {
             waiter: Waiter::new(),
             reserve: Reserve::new(),
-            queue: Queue { finished_at: 0, finished_frame: 0, interval: 0.0, lead: f64::MAX, has_settled: false },
+            queue: Queue::new(),
             timeline,
             pending: VecDeque::new(),
             frame: 0,
@@ -121,6 +128,12 @@ impl Pacer {
             started: 0,
             reserved: 0,
         }
+    }
+
+    /// Watches the card through a new timeline, keeping what was learned about the game.
+    pub fn follow(&mut self, timeline: Option<Box<dyn Timeline>>) {
+        (self.timeline, self.queue, self.light_frames) = (timeline, Queue::new(), 0);
+        self.pending.clear();
     }
 
     /// Holds the finished frame until its turn. `period` is in nanoseconds; 0 means no limit.
@@ -158,6 +171,9 @@ impl Pacer {
             let current = Pending { frame: self.frame, scheduled: self.scheduled, started: self.started, ready: self.ready, released };
             if self.is_followed {
                 self.pending.push_back(current);
+                if self.pending.len() > LARGEST_QUEUE {
+                    self.follow(None);
+                }
             } else {
                 latency = Some(self.settle(&current, self.ready));
             }
