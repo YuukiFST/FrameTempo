@@ -3,6 +3,7 @@
 #![allow(non_snake_case)] // O nome do executável.
 
 mod app;
+mod buttons;
 mod controls;
 mod installation;
 mod layout;

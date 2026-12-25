@@ -11,10 +11,13 @@ use windows_sys::Win32::Graphics::GdiPlus::*;
 pub struct Color(u32);
 
 pub const CANVAS: Color = Color(0x0B0C0E);
-pub const SIDEBAR: Color = Color(0x111215);
-pub const CONTROL: Color = Color(0x1A1C20);
-pub const HOVER: Color = Color(0x24272C);
-pub const BORDER: Color = Color(0x2E3137);
+/// A barra lateral e os painéis.
+pub const PANEL: Color = Color(0x131417);
+pub const CONTROL: Color = Color(0x1C1E22);
+pub const HOVER: Color = Color(0x26292E);
+pub const BORDER: Color = Color(0x30343A);
+/// A chave desligada, que precisa se destacar do painel.
+pub const TRACK: Color = Color(0x666B74);
 pub const FOREGROUND: Color = Color(0xECEDEE);
 pub const MUTED: Color = Color(0x9A9FA8);
 pub const DISABLED: Color = Color(0x5C6068);
@@ -53,6 +56,10 @@ impl Rect {
         self.y + self.h
     }
 
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+
     pub fn inset(&self, x: f32, y: f32) -> Self {
         Self::new(self.x + x, self.y + y, self.w - 2.0 * x, self.h - 2.0 * y)
     }
@@ -68,7 +75,10 @@ pub enum Font {
     Small,
     Body,
     Title,
+    /// O limite, o valor mais importante da tela.
+    Field,
     Readout,
+    Icon,
 }
 
 #[derive(Clone, Copy)]
@@ -81,19 +91,27 @@ pub enum Align {
 /// O que muda com a escala da tela.
 pub struct Theme {
     pub scale: f32,
-    fonts: [HFONT; 4],
+    fonts: [HFONT; 6],
 }
 
 impl Theme {
     pub fn new(scale: f32) -> Self {
-        let font = |size: f32| {
+        let font = |name: &str, size: f32, weight: u32, quality: FONT_QUALITY| {
             // SAFETY: o nome da fonte termina em zero; a fonte é liberada no Drop.
             unsafe {
-                CreateFontW(-(size * scale).round() as i32, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, u32::from(DEFAULT_CHARSET), u32::from(OUT_DEFAULT_PRECIS),
-                    u32::from(CLIP_DEFAULT_PRECIS), u32::from(CLEARTYPE_QUALITY), u32::from(DEFAULT_PITCH), wide("Segoe UI").as_ptr())
+                CreateFontW(-(size * scale).round() as i32, 0, 0, 0, weight as i32, 0, 0, 0, u32::from(DEFAULT_CHARSET), u32::from(OUT_DEFAULT_PRECIS),
+                    u32::from(CLIP_DEFAULT_PRECIS), u32::from(quality), u32::from(DEFAULT_PITCH), wide(name).as_ptr())
             }
         };
-        Self { scale, fonts: [font(13.0), font(14.0), font(20.0), font(26.0)] }
+        Self { scale, fonts: [
+                font("Segoe UI", 13.0, FW_NORMAL, CLEARTYPE_QUALITY),
+                font("Segoe UI", 14.0, FW_NORMAL, CLEARTYPE_QUALITY),
+                font("Segoe UI", 20.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
+                font("Segoe UI", 20.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
+                font("Segoe UI", 24.0, FW_NORMAL, CLEARTYPE_QUALITY),
+                // Traços finos ganhariam bordas coloridas com o ClearType.
+                font("Segoe MDL2 Assets", 14.0, FW_NORMAL, ANTIALIASED_QUALITY),
+            ] }
     }
 
     pub fn font(&self, font: Font) -> HFONT {

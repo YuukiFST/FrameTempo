@@ -19,10 +19,10 @@ const MAXIMUM_FPS: f64 = 1000.0;
 const SLOWEST_GAME_FPS: f64 = 15.0;
 
 pub const MODES: [(LimiterMode, &str, &str); 4] = [
-    (LimiterMode::FrontEdgeSync, "Precise", "Every frame leaves exactly on time. Latency adjusts by itself while you play."),
-    (LimiterMode::Async, "Async", "Lowest latency, but frames leave at uneven times. RTSS default."),
-    (LimiterMode::BackEdgeSync, "Back edge sync", "Similar to Async. Try it when Precise does not work well in a game."),
-    (LimiterMode::Reflex, "NVIDIA Reflex", "Limits through Reflex. Requires an NVIDIA card and a supported game."),
+    (LimiterMode::FrontEdgeSync, "Precise", "Every frame on time. Latency tunes itself while you play."),
+    (LimiterMode::Async, "Async", "Lowest latency, but uneven frame times. RTSS default."),
+    (LimiterMode::BackEdgeSync, "Back edge", "Similar to Async. Try it if Precise stutters in a game."),
+    (LimiterMode::Reflex, "Reflex", "Limits through NVIDIA Reflex, in games that support it."),
 ];
 
 pub struct Game {
@@ -40,10 +40,8 @@ impl Game {
         if self.is_global() {
             return "All games";
         }
-        match self.name.len().checked_sub(4).and_then(|end| self.name.split_at_checked(end)) {
-            Some((title, extension)) if extension.eq_ignore_ascii_case(".exe") => title,
-            _ => &self.name,
-        }
+        // O sufixo da Unreal se repete em muitos jogos e só toma o espaço do nome.
+        [".exe", "-Win64-Shipping", "-WinGDK-Shipping"].iter().fold(&self.name, |name, suffix| without_suffix(name, suffix))
     }
 
     pub fn summary(&self) -> String {
@@ -158,6 +156,16 @@ impl App {
         self.controls.has_focus(self.controls.fps)
     }
 
+    /// O campo desenhado é maior que o controle do Windows dentro dele: um clique na borda também o foca.
+    pub fn focus_field_at(&self, x: f32, y: f32) {
+        let (x, y) = (x / self.theme.scale, y / self.theme.scale);
+        if self.layout.filter.contains(x, y) {
+            self.controls.focus(self.controls.filter);
+        } else if self.is_connected() && self.selected_game().settings.fps > 0.0 && self.layout.fps.contains(x, y) {
+            self.controls.focus(self.controls.fps);
+        }
+    }
+
     pub fn mode_description(&self) -> &'static str {
         let mode = self.selected_game().settings.mode;
         MODES.iter().find(|(m, ..)| *m == mode).map_or("", |(_, _, description)| description)
@@ -196,7 +204,7 @@ impl App {
         let filter = self.controls.text(self.controls.filter).trim().to_lowercase();
         self.rows = (0..self.games.len()).filter(|&i| self.games[i].title().to_lowercase().contains(&filter)).collect();
         let titles: Vec<&str> = self.rows.iter().map(|&i| self.games[i].title()).collect();
-        self.controls.fill_list(&titles, self.rows.iter().position(|&i| i == self.selected));
+        self.controls.fill_list(&filter, &titles, self.rows.iter().position(|&i| i == self.selected));
     }
 
     pub fn select_row(&mut self, row: usize) {
@@ -218,11 +226,17 @@ impl App {
         self.games.iter().position(|game| game.name.eq_ignore_ascii_case(name))
     }
 
-    /// Os programas abertos que ainda não estão na lista.
+    /// Os jogos abertos que ainda não estão na lista, do mais rápido ao mais lento.
     pub fn running_candidates(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.live_games().into_iter().map(|game| game.executable).filter(|name| self.find(name).is_none()).collect();
-        names.sort_by_key(|name| name.to_lowercase());
-        names.dedup();
+        let mut games = self.live_games();
+        games.retain(|game| game.fps >= SLOWEST_GAME_FPS && self.find(&game.executable).is_none());
+        games.sort_by(|a, b| b.fps.total_cmp(&a.fps));
+        let mut names: Vec<String> = Vec::new();
+        for game in games {
+            if !names.contains(&game.executable) {
+                names.push(game.executable);
+            }
+        }
         names
     }
 
@@ -313,7 +327,7 @@ impl App {
             Some(fps) => self.apply(settings.with_fps(fps)),
             None => {
                 let current = format_fps(settings.fps);
-                self.fps_error = Some(format!("Enter a number from {MINIMUM_FPS} to {MAXIMUM_FPS}. The limit is still {current} FPS."));
+                self.fps_error = Some(format!("Enter {MINIMUM_FPS} to {MAXIMUM_FPS}. The limit is still {current} FPS."));
                 self.relayout();
             }
         }
@@ -324,7 +338,8 @@ impl App {
         let is_limited = game.settings.fps > 0.0;
         let fps = if is_limited { game.settings.fps } else { self.last_limit_of(&game.name) };
         let mode = MODES.iter().position(|(mode, ..)| *mode == game.settings.mode);
-        self.controls.show_settings(is_limited, &format_fps(fps), mode);
+        let preset = self.presets.iter().position(|&preset| is_limited && preset == fps);
+        self.controls.show_settings(is_limited, &format_fps(fps), preset, mode);
         self.fps_error = None;
         self.relayout();
     }
@@ -363,8 +378,11 @@ impl App {
         } else {
             running.into_iter().find(|live| live.executable.eq_ignore_ascii_case(&selected.name))
         };
-        let is_live = live.is_some();
+        let (was_live, is_live) = (self.readings.is_live, live.is_some());
         self.readings = Readings::new(selected, live, self.readings.work_ms);
+        if was_live != is_live {
+            self.relayout();
+        }
         self.invalidate_editor();
         is_live
     }
@@ -431,6 +449,7 @@ impl App {
         let presets: Vec<String> = self.presets.iter().map(|&fps| format_fps(fps)).collect();
         let is_connected = self.is_connected();
         let content = Content {
+            is_connected,
             presets: &presets,
             modes: &MODES.map(|(_, label, _)| label),
             has_fps_error: self.fps_error.is_some(),
@@ -439,7 +458,8 @@ impl App {
         };
         self.layout = Layout::new(width, height, &self.theme, &content);
         let is_removable = is_connected && !self.selected_game().is_global();
-        self.controls.arrange(&self.layout, &self.theme, is_connected, is_removable);
+        self.controls.mark_add(is_connected && self.games.len() == 1);
+        self.controls.arrange(&self.layout, &self.theme, is_connected, is_removable, self.readings.is_live);
         invalidate(self.window, None);
     }
 
@@ -458,6 +478,13 @@ fn parse_fps(text: &str) -> Option<f64> {
     }
     let fps: f64 = text.parse().ok()?;
     (MINIMUM_FPS..=MAXIMUM_FPS).contains(&fps).then(|| (fps * 1000.0).round() / 1000.0)
+}
+
+fn without_suffix<'a>(name: &'a str, suffix: &str) -> &'a str {
+    match name.len().checked_sub(suffix.len()).and_then(|end| name.split_at_checked(end)) {
+        Some((start, end)) if !start.is_empty() && end.eq_ignore_ascii_case(suffix) => start,
+        _ => name,
+    }
 }
 
 pub fn format_fps(fps: f64) -> String {

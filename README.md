@@ -8,7 +8,7 @@ Limita o FPS de cada jogo que você escolher, inclusive dos jogos com anticheat 
 
 1. Instale o [RivaTuner Statistics Server](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/).
 2. Baixe o zip em [Releases](https://github.com/YuukiFST/FrameTempo/releases/latest), extraia, abra `FrameTempo.exe` e aceite o pedido de administrador (os perfis do RTSS ficam em `Program Files`).
-3. Clique em **Add game…** e escolha o `.exe`, ou abra o jogo e use **Running now**.
+3. Abra o jogo, clique em **Add game** e escolha-o; ele também aceita o `.exe` de um jogo fechado.
 4. Escolha o limite e jogue.
 
 O limite é aplicado na hora e continua valendo com o FrameTempo fechado, desde que o RTSS esteja aberto.

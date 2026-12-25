@@ -1,9 +1,10 @@
 //! A janela principal: recebe as mensagens do Windows e as entrega ao `App`.
 
 use crate::app::{App, MODES, format_fps};
+use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
-use crate::paint::{CONTROL, FOREGROUND, Rect, SIDEBAR, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
-use crate::view::{ButtonState, draw_button, draw_game_row, draw_window};
+use crate::paint::{CONTROL, FOREGROUND, PANEL, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
+use crate::view::{draw_game_row, draw_window};
 use crate::win::{from_wide, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
@@ -20,13 +21,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const TITLE: &str = "FrameTempo";
 const CLASS: &str = "FrameTempoWindow";
-const SIZE: (f32, f32) = (900.0, 620.0);
-const MINIMUM_SIZE: (f32, f32) = (760.0, 560.0);
+const SIZE: (f32, f32) = (900.0, 640.0);
+const MINIMUM_SIZE: (f32, f32) = (800.0, 580.0);
 const LIVE_TIMER: usize = 1;
 const TUNE_TIMER: usize = 2;
 const LIVE_MS: u32 = 200;
 const SAMPLING_MS: u32 = 15;
 const WAITING_MS: u32 = 1000;
+/// O item do menu, longe dos números dos jogos.
+const CHOOSE_FILE: usize = 10_000;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -137,6 +140,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return control_background(message, wparam as HDC),
             WM_PAINT => paint_window(window),
             WM_ERASEBKGND => return 1,
+            WM_LBUTTONDOWN => {
+                let (x, y) = (lparam as i16, (lparam >> 16) as i16);
+                with_app(|app| app.focus_field_at(f32::from(x), f32::from(y)));
+            }
             WM_TIMER if wparam == LIVE_TIMER => {
                 if let Some(is_live) = with_app(App::show_live_stats) {
                     SetTimer(window, LIVE_TIMER, if is_live { LIVE_MS } else { WAITING_MS }, None);
@@ -182,6 +189,8 @@ fn command(window: HWND, id: u32, code: u32) {
     match (id, code) {
         (FILTER, EN_CHANGE) => {
             with_app(App::fill_list);
+            // SAFETY: só consulta um controle desta janela.
+            invalidate(unsafe { GetDlgItem(window, FILTER as i32) }, None);
         }
         (FPS, EN_KILLFOCUS) => {
             with_app(App::commit_fps);
@@ -200,13 +209,8 @@ fn click(window: HWND, id: u32) {
     match id {
         ENTER => press_enter(),
         ADD => {
-            if let Some(name) = ask_for_game(window) {
-                with_app(|app| app.add_game(&name));
-            }
-        }
-        RUNNING => {
-            let candidates = with_app(|app| app.running_candidates()).unwrap_or_default();
-            if let Some(name) = ask_for_running(window, &candidates) {
+            let running = with_app(|app| app.running_candidates()).unwrap_or_default();
+            if let Some(name) = ask_for_game(window, &running) {
                 with_app(|app| app.add_game(&name));
             }
         }
@@ -306,7 +310,7 @@ fn paint_button(draw: &NMCUSTOMDRAW) -> LRESULT {
         is_hot: has(CDIS_HOT),
         is_pressed: has(CDIS_SELECTED),
         is_enabled: !has(CDIS_DISABLED),
-        is_checked: send(button, BM_GETCHECK, 0, 0) == BST_CHECKED as isize,
+        is_marked: is_marked(button),
         shows_focus: has(CDIS_FOCUS) && send(button, WM_QUERYUISTATE, 0, 0) & HIDES_FOCUS == 0,
     };
     let theme = theme();
@@ -317,7 +321,7 @@ fn paint_button(draw: &NMCUSTOMDRAW) -> LRESULT {
 
 fn control_background(message: u32, dc: HDC) -> LRESULT {
     thread_local! {
-        static BRUSHES: (HBRUSH, HBRUSH) = (permanent_brush(CONTROL), permanent_brush(SIDEBAR));
+        static BRUSHES: (HBRUSH, HBRUSH) = (permanent_brush(CONTROL), permanent_brush(PANEL));
     }
     // SAFETY: `dc` é o do controle, válido durante a mensagem.
     unsafe {
@@ -334,7 +338,7 @@ fn to_dips(area: &RECT, scale: f32) -> Rect {
 
 // ---------- escolhas do usuário ----------
 
-fn ask_for_game(window: HWND) -> Option<String> {
+fn ask_for_file(window: HWND) -> Option<String> {
     let mut path = [0u16; 1024];
     let (title, filter) = (wide("Choose the game executable"), wide("Games (*.exe)\0*.exe\0"));
     // SAFETY: todos os textos vivem até o fim da chamada, e `nMaxFile` é o tamanho de `path`.
@@ -354,22 +358,28 @@ fn ask_for_game(window: HWND) -> Option<String> {
     has_chosen.then(|| from_wide(&path).rsplit('\\').next().unwrap_or_default().to_owned())
 }
 
-fn ask_for_running(window: HWND, candidates: &[String]) -> Option<String> {
+/// Oferece os jogos já abertos e, para os outros, a escolha do executável.
+fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
     // SAFETY: o menu é destruído no fim, e os textos são copiados por ele.
     unsafe {
         let menu = CreatePopupMenu();
-        for (i, name) in candidates.iter().enumerate() {
+        for (i, name) in running.iter().enumerate() {
             // Num menu, um & sozinho sublinharia a letra seguinte.
             AppendMenuW(menu, MF_STRING, i + 1, wide(&name.replace('&', "&&")).as_ptr());
         }
-        if candidates.is_empty() {
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide("No new games running. Start the game and try again.").as_ptr());
+        if running.is_empty() {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide("Games you start appear here").as_ptr());
         }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, CHOOSE_FILE, wide("Choose a file\u{2026}").as_ptr());
         let mut button = RECT::default();
-        GetWindowRect(GetDlgItem(window, RUNNING as i32), &mut button);
+        GetWindowRect(GetDlgItem(window, ADD as i32), &mut button);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_NONOTIFY, button.left, button.top - 4, 0, window, null());
         DestroyMenu(menu);
-        candidates.get((chosen as usize).checked_sub(1)?).cloned()
+        if chosen as usize == CHOOSE_FILE {
+            return ask_for_file(window);
+        }
+        running.get((chosen as usize).checked_sub(1)?).cloned()
     }
 }
 

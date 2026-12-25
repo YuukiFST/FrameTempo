@@ -10,6 +10,7 @@ const WORK_SMOOTHING: f64 = 0.2;
 /// O que a tela mostra do jogo selecionado agora.
 #[derive(Default)]
 pub struct Readings {
+    pub is_live: bool,
     pub state: String,
     pub fps: String,
     pub low: String,
@@ -21,16 +22,17 @@ pub struct Readings {
 
 impl Readings {
     pub fn new(game: &Game, live: Option<LiveGame>, previous_work_ms: Option<f64>) -> Self {
-        let missing = || MISSING.to_owned();
         let Some(live) = live else {
-            let state = if game.is_global() { "Applies to every game that is not on the list" } else { "Not running" };
-            return Self { state: state.to_owned(), fps: missing(), low: missing(), latency: missing(), late: missing(), ..Self::default() };
+            let state = if game.is_global() { "Applies to every game that is not on the list" } else { &game.name };
+            return Self { state: state.to_owned(), ..Self::default() };
         };
+        let missing = || MISSING.to_owned();
         let settings = &game.settings;
         // Do input até a entrega: no Precise é o tempo reservado ao quadro; nos outros, o próprio trabalho do jogo.
         let latency = if settings.can_cut_latency() { Some(settings.target_ms() * (1.0 - f64::from(settings.latency_cut) / 100.0)) } else { live.work_ms };
         Self {
-            state: if game.is_global() { format!("Applies to {}, running now", live.executable) } else { "Running".to_owned() },
+            is_live: true,
+            state: if game.is_global() { format!("Applies to {}, running now", live.executable) } else { format!("{}, running now", live.executable) },
             fps: format!("{:.0}", live.fps),
             low: one_percent_low(&live.frametimes_ms).map_or_else(missing, |fps| format!("{fps:.0}")),
             latency: latency.map_or_else(missing, |ms| format!("{ms:.1} ms")),
