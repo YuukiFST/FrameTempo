@@ -82,10 +82,19 @@ It moves part of the wait to before the game reads the mouse, so each frame uses
 Open `FrameTempoBench.exe`: it runs like a game and shows pace, latency, charts and the limiter it detected.
 Keys 1 to 4 change the load and F11 toggles full screen.
 
-In short: FrameTempo is as smooth as front edge, the steadiest RTSS mode, with the same latency or less and usually less CPU.
+We tested 9 situations: three kinds of load, each at 60, 144 and 310 FPS.
+This is how many of them each limiter won, ties included:
+
+| Best result in | FrameTempo | RTSS front edge | RTSS async |
+|---|--:|--:|--:|
+| Smooth motion | 🟢 **9 of 9** | 🟢 **9 of 9** | 1 of 9 |
+| Fast reaction | 0 of 9 | 0 of 9 | 🟢 **9 of 9** |
+| Low CPU use | 🟢 **8 of 9** | 1 of 9 | 0 of 9 |
+
+FrameTempo is as smooth as front edge, the steadiest RTSS mode, with the same latency or less and usually less CPU.
 Async reacts faster, but its frames come out uneven.
 
-In every table lower is better, and the best result in each row is in **bold**; ties are all bold.
+In the tables below lower is better, and 🟢 marks the best result in each row; ties are all marked.
 
 - **Steady:** every frame takes about the same work.
 - **Variable:** the work drifts and has spikes, as in a real match.
@@ -97,17 +106,17 @@ How far a frame strays from its exact time, in 99% of cases (p99 pace error).
 
 | Load | FPS limit | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|
-| Steady | 60 | 0.005 ms | **0.004 ms** | 1.4 ms |
-|  | 144 | **0.002 ms** | **0.002 ms** | 1.4 ms |
-|  | 310 | 0.002 ms | **0.001 ms** | 1.4 ms |
-| Variable, with spikes | 60 | **0.003 ms** | **0.003 ms** | 4.0 ms |
-|  | 144 | 0.007 ms | **0.002 ms** | 3.9 ms |
-|  | 310 | **1.2 ms** | **1.2 ms** | **1.2 ms** |
-| Graphics card | 60 | **0.001 ms** | 0.003 ms | 0.3 ms |
-|  | 144 | **0.001 ms** | 0.002 ms | 0.5 ms |
-|  | 310 | **0.001 ms** | **0.001 ms** | 0.9 ms |
+| Steady | 60 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 1.4 ms |
+| Steady | 144 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 1.4 ms |
+| Steady | 310 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 1.4 ms |
+| Variable, with spikes | 60 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 4.0 ms |
+| Variable, with spikes | 144 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 3.9 ms |
+| Variable, with spikes | 310 | 🟢 **1.2 ms** | 🟢 **1.2 ms** | 🟢 **1.2 ms** |
+| Graphics card | 60 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 0.3 ms |
+| Graphics card | 144 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 0.5 ms |
+| Graphics card | 310 | 🟢 **under 0.01 ms** | 🟢 **under 0.01 ms** | 0.9 ms |
 
-Differences of a few thousandths of a millisecond are not visible.
+Errors under 0.01 ms are far too small to see, so they count as a tie; within them, the two are at most 0.005 ms apart.
 In the variable load at 310 FPS the PC cannot keep up, so no limiter can help.
 
 Frames more than 0.5 ms late were equally rare with FrameTempo and front edge: none, except in the variable load (0.07% at 144 FPS and 2.0% at 310).
@@ -119,15 +128,15 @@ Average time from reading the mouse to handing the frame to Windows; the monitor
 
 | Load | FPS limit | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|
-| Steady | 60 | 3.3 ms | 16.6 ms | **2.3 ms** |
-|  | 144 | 3.2 ms | 6.9 ms | **2.3 ms** |
-|  | 310 | 3.2 ms | 3.2 ms | **2.3 ms** |
-| Variable, with spikes | 60 | 7.5 ms | 16.6 ms | **2.3 ms** |
-|  | 144 | 6.9 ms | 6.9 ms | **2.3 ms** |
-|  | 310 | 3.2 ms | 3.2 ms | **2.3 ms** |
-| Graphics card | 60 | 1.6 ms | 16.6 ms | **1.0 ms** |
-|  | 144 | 1.8 ms | 6.9 ms | **1.0 ms** |
-|  | 310 | 2.2 ms | 3.2 ms | **1.0 ms** |
+| Steady | 60 | 3.3 ms | 16.6 ms | 🟢 **2.3 ms** |
+| Steady | 144 | 3.2 ms | 6.9 ms | 🟢 **2.3 ms** |
+| Steady | 310 | 3.2 ms | 3.2 ms | 🟢 **2.3 ms** |
+| Variable, with spikes | 60 | 7.5 ms | 16.6 ms | 🟢 **2.3 ms** |
+| Variable, with spikes | 144 | 6.9 ms | 6.9 ms | 🟢 **2.3 ms** |
+| Variable, with spikes | 310 | 3.2 ms | 3.2 ms | 🟢 **2.3 ms** |
+| Graphics card | 60 | 1.6 ms | 16.6 ms | 🟢 **1.0 ms** |
+| Graphics card | 144 | 1.8 ms | 6.9 ms | 🟢 **1.0 ms** |
+| Graphics card | 310 | 2.2 ms | 3.2 ms | 🟢 **1.0 ms** |
 
 Async wins because it delivers each frame as soon as it is ready, so its latency is just the game's own work and no limiter can go below that.
 Delivering on pace means waiting for the slowest frame, and that wait is the difference, from 0.6 to 5.2 ms.
@@ -138,15 +147,15 @@ CPU time used by the game with the limiter in it, where 100% is one full core.
 
 | Load | FPS limit | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|
-| Steady | 60 | **22%** | 41% | 41% |
-|  | 144 | **51%** | 66% | 67% |
-|  | 310 | **96%** | 103% | 105% |
-| Variable, with spikes | 60 | **20%** | 41% | 41% |
-|  | 144 | **42%** | 67% | 68% |
-|  | 310 | **92%** | 103% | 105% |
-| Graphics card | 60 | **14%** | 35% | 35% |
-|  | 144 | **36%** | 46% | 47% |
-|  | 310 | 105% | **104%** | 105% |
+| Steady | 60 | 🟢 **22%** | 41% | 41% |
+| Steady | 144 | 🟢 **51%** | 66% | 67% |
+| Steady | 310 | 🟢 **96%** | 103% | 105% |
+| Variable, with spikes | 60 | 🟢 **20%** | 41% | 41% |
+| Variable, with spikes | 144 | 🟢 **42%** | 67% | 68% |
+| Variable, with spikes | 310 | 🟢 **92%** | 103% | 105% |
+| Graphics card | 60 | 🟢 **14%** | 35% | 35% |
+| Graphics card | 144 | 🟢 **36%** | 46% | 47% |
+| Graphics card | 310 | 105% | 🟢 **104%** | 105% |
 
 ### About these numbers
 
