@@ -1,7 +1,9 @@
 // Measures an FPS limiter with dist/FrameTempoBench.exe and prints JSON. Requires an administrator terminal and RTSS open.
-// node bench.mjs --limiter none|rtss|frametempo|frametempo-rtss|engine|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
+// node bench.mjs --limiter none|rtss|frametempo|frametempo-async|frametempo-rtss|engine|engine-async|driver|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
 //               [--scenario uniform|drift|gpu|step|saturated] [--seed 42]
 // frametempo: opens dist/FrameTempo.exe minimized, or the one in FRAMETEMPO, and it puts its own engine in the game about 5 s after it opens.
+// frametempo-async and engine-async: the same as the ones without it, in the Async mode.
+// driver: the limiter of the NVIDIA driver, as FrameTempo sets it without RTSS (cargo build --release --example driver).
 // frametempo-rtss: the same on the RTSS path, which tunes itself during the warmup: it must be 45 s for it to choose the latency cut.
 // engine: puts engine/target/release/FrameTempoEngine64.dll straight in the game, without FrameTempo.exe (cargo build --release --lib --examples in engine).
 //   --then 10=240,15=60 changes the limit that many seconds after the measured part starts, and adds limit_change_worst: the longest frame around the
@@ -25,7 +27,7 @@ const profilePath = "C:/Program Files (x86)/RivaTuner Statistics Server/Profiles
 const settings = join(process.env.APPDATA, "FrameTempo", "engine.txt");
 const fps = Number(options.fps), warmup = Number(options.warmup);
 
-const usesFrameTempo = options.limiter.startsWith("frametempo");
+const usesFrameTempo = options.limiter.startsWith("frametempo"), isAsync = options.limiter.endsWith("-async");
 
 const work = mkdtempSync(join(tmpdir(), "frametempo-bench-"));
 const saved = join(work, "saved.cfg"), hadProfile = existsSync(profilePath);
@@ -35,7 +37,8 @@ try {
   writeFileSync(profilePath, profileText());
   if (options.limiter === "framepacer") await startFramepacer();
   if (usesFrameTempo) await startFrameTempo();
-  if (options.limiter === "engine") startEngine();
+  if (options.limiter.startsWith("engine")) startEngine();
+  if (options.limiter === "driver") limitWithDriver(options.fps);
   const log = join(work, "frames.csv"), screenLog = join(work, "screen.csv");
   const monitor = process.env.PRESENTMON && spawn(process.env.PRESENTMON, ["--process_name", "FrameTempoBench.exe", "--output_file", screenLog, "--v1_metrics", "--qpc_time",
     "--terminate_on_proc_exit", "--stop_existing_session", "--session_name", "FrameTempoBenchScreen"], { stdio: "ignore" });
@@ -57,6 +60,7 @@ try {
 } finally {
   app?.kill();
   if (usesFrameTempo) savedSettings ? writeFileSync(settings, savedSettings) : rmSync(settings, { force: true });
+  if (options.limiter === "driver") limitWithDriver();
   if (options.limiter === "framepacer") spawnSync("taskkill", ["/IM", "framepacer.exe", "/F"]);
   if (hadProfile) copyFileSync(saved, profilePath); else rmSync(profilePath, { force: true });
   rmSync(work, { recursive: true, force: true });
@@ -87,11 +91,20 @@ function startEngine() {
   const path = fileURLToPath(new URL("../../engine/target/release/examples/limit.exe", import.meta.url));
   // The tool attaches one second after the game opens.
   const changes = options.then.split(",").filter(Boolean).flatMap(change => change.split("=")).map((value, i) => i % 2 ? value : String(Number(value) + warmup - 1));
-  app = spawn(path, ["FrameTempoBench.exe", options.fps, ...changes], { stdio: process.env.ENGINE_LOG ? ["ignore", "ignore", "inherit"] : "ignore" });
+  app = spawn(path, ["FrameTempoBench.exe", options.fps, ...changes], {
+    stdio: process.env.ENGINE_LOG ? ["ignore", "ignore", "inherit"] : "ignore", env: { ...process.env, ...isAsync && { ASYNC: "1" } },
+  });
+}
+
+// Without a limit the driver goes back to how it was.
+function limitWithDriver(...limit) {
+  const path = fileURLToPath(new URL("../../target/release/examples/driver.exe", import.meta.url));
+  const run = spawnSync(path, ["FrameTempoBench.exe", ...limit], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`The driver refused the limit: ${run.error ?? run.stderr}`);
 }
 
 function profileText() {
-  if (usesFrameTempo) options.profile = "SyncLimiter=1,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100";
+  if (usesFrameTempo) options.profile = `SyncLimiter=${isAsync ? 0 : 1},PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100`;
   // The engine takes its games off RTSS, whose hook would come between the wait and Windows.
   else if (options.limiter !== "rtss") return "[Hooking]\r\nEnableHooking=0\r\n";
   const extra = options.profile.split(",").filter(Boolean).join("\r\n");

@@ -14,6 +14,8 @@ const { values: options } = parseArgs({ options: {
 // The RTSS modes keep the factory waits, as for someone who picks them in its own window.
 const variants = {
   "FrameTempo": ["--limiter", "frametempo"],
+  "FrameTempo Async": ["--limiter", "frametempo-async"],
+  "FrameTempo on the driver": ["--limiter", "driver"],
   "FrameTempo on RTSS": ["--limiter", "frametempo-rtss"],
   // Another version of it, to see what changed. Those without an engine always go through RTSS.
   ...process.env.PREVIOUS && { "FrameTempo before": ["--limiter", "frametempo-rtss"] },
@@ -50,8 +52,8 @@ for (const scenario of options.scenario.split(",")) for (const fps of limits(sce
 }
 
 function warmup(limiter, scenario) {
-  if (scenario === "drift" || (limiter !== "FrameTempo" && limiter.startsWith("FrameTempo"))) return WARMUP;
-  return limiter === "FrameTempo" ? ENGINE_WARMUP : STATIONARY_WARMUP;
+  if (scenario === "drift" || ["FrameTempo on RTSS", "FrameTempo before"].includes(limiter)) return WARMUP;
+  return ["FrameTempo", "FrameTempo Async"].includes(limiter) ? ENGINE_WARMUP : STATIONARY_WARMUP;
 }
 
 // The card at its limit never reaches any of them, so one is enough.
