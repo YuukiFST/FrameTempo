@@ -5,8 +5,8 @@
 mod app;
 mod buttons;
 mod controls;
-
 mod frame;
+mod gpu;
 mod icons;
 mod installation;
 mod layout;

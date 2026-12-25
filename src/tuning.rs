@@ -1,6 +1,7 @@
 //! Lowers the latency of the foreground game, with no user action and without risking its pace.
 
-use crate::live::{SharedMemory, WorkProbe};
+use crate::gpu::QueueWatch;
+use crate::live::{FrameTimes, SharedMemory, WorkProbe};
 use crate::settings::{LimitSettings, MAXIMUM_LATENCY_CUT};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -12,6 +13,7 @@ const LEARNING_SECONDS: f64 = 30.0;
 const GIVE_UP_SECONDS: f64 = 2.0 * LEARNING_SECONDS;
 const MINIMUM_SAMPLES: usize = 600;
 const DECISION_SECONDS: f64 = 0.5;
+const MAXIMUM_STEP_SECONDS: f64 = 2.0;
 /// The work of the heaviest frames, with room for the scene to get worse. With 0.99, a game with one spike every 200 frames
 /// started delivering one late frame per second; this way it stays as punctual as without a cut.
 const PERCENTILE: f64 = 0.998;
@@ -25,31 +27,21 @@ const LATE_RATIO: f64 = 1.15;
 /// After a change, the frames in the RTSS memory are still the ones from before it.
 const SETTLING_SECONDS: f64 = 5.0;
 const JUDGED_SECONDS: f64 = 3.0;
+/// An average this close to the target means the game holds the limit, even when single frames vary.
+const HELD_RATIO: f64 = 1.02;
+/// Every cut is checked against what reaches the screen, also those saved by versions that ignored the graphics card.
+const CHECKED_SECONDS: f64 = SETTLING_SECONDS + 12.0;
+const MINIMUM_CHECKED: usize = 200;
+const OVERRUN_MS: f64 = 0.5;
+const HARMFUL_OVERRUN_SHARE: f64 = 0.01;
 /// The second covers the common case of the first having measured only the menu.
 const MAXIMUM_CHOICES: u32 = 2;
 
-/// Outside NVIDIA cards RTSS does not report the game's work, so cuts are tried from smallest to largest,
-/// until one makes frames late.
-const TRIAL_CUTS: [i32; 5] = [30, 50, 62, 72, 80];
-const TRIAL_SECONDS: f64 = SETTLING_SECONDS + 8.0;
-/// Stricter than usual: here any delay is already an answer.
-const TRIAL_LATE_RATIO: f64 = 1.05;
-const TRIAL_LATE_SHARE: f64 = 0.003;
-/// With this many late frames, the trial does not even need to finish.
-const FAILED_LATE_SHARE: f64 = 0.02;
-
+/// What to write in the game's profile.
 #[derive(Clone, Copy)]
-struct Trial {
-    step: usize,
-    /// If the user changes the limit midway, what was learned no longer applies.
-    fps: f64,
-}
-
-impl Trial {
-    /// The largest cut that made nothing late.
-    fn proven_cut(self) -> i32 {
-        self.step.checked_sub(1).map_or(0, |step| TRIAL_CUTS[step])
-    }
+pub enum Tuning {
+    LatencyCut(i32),
+    GpuRelief(bool),
 }
 
 struct Attached {
@@ -57,17 +49,21 @@ struct Attached {
     process_id: u32,
     probe: WorkProbe,
     work_ms: Vec<f64>,
-    trial: Option<Trial>,
+    /// How far each frame went past the time the current cut leaves for it.
+    overruns_ms: Vec<f64>,
+    last_frame: Option<FrameTimes>,
+    queue: QueueWatch,
     /// How long the game has been in the foreground since the last change. Leaving it pauses, without losing what was measured.
     focused_seconds: f64,
     has_focus: bool,
     last_tick: f64,
+    last_decision: f64,
     next_decision: f64,
 }
 
 /// Decides how much of the wait can come before input. Each change makes RTSS reread the profile inside the game, which costs
 /// one frame of about 48 ms, so an open game gets at most `MAXIMUM_CHOICES` choices, each with one return to zero if
-/// frames run late, or a single series of `TRIAL_CUTS`. The cut stays in the profile and applies from the start next time.
+/// frames run late. The cut stays in the profile and applies from the start next time.
 pub struct AutoTuner {
     clock: Instant,
     game: Option<Attached>,
@@ -75,20 +71,22 @@ pub struct AutoTuner {
     choices: HashMap<u32, u32>,
     /// The current game is still being measured for a choice.
     is_learning: bool,
+    /// The current cut is still being checked.
+    is_checking: bool,
 }
 
 impl AutoTuner {
     pub fn new() -> Self {
-        Self { clock: Instant::now(), game: None, choices: HashMap::new(), is_learning: false }
+        Self { clock: Instant::now(), game: None, choices: HashMap::new(), is_learning: false, is_checking: false }
     }
 
-    /// Only learning needs frequent readings.
+    /// Only learning and checking need frequent readings.
     pub fn is_sampling(&self) -> bool {
-        self.is_learning && self.game.as_ref().is_some_and(|game| game.has_focus)
+        (self.is_learning || self.is_checking) && self.game.as_ref().is_some_and(|game| game.has_focus)
     }
 
-    /// `settings_of` returns the settings of a game on the list. The result is the game and the new cut to write.
-    pub fn tick(&mut self, memory: &SharedMemory, settings_of: impl Fn(&str) -> Option<LimitSettings>) -> Option<(String, i32)> {
+    /// `settings_of` returns the settings of a game on the list. The result is the game and what to write in its profile.
+    pub fn tick(&mut self, memory: &SharedMemory, settings_of: impl Fn(&str) -> Option<LimitSettings>) -> Option<(String, Tuning)> {
         let now = self.clock.elapsed().as_secs_f64();
         let tunable = |executable: &str| settings_of(executable).filter(LimitSettings::is_precise);
         let Some(game) = &mut self.game else {
@@ -96,8 +94,22 @@ impl AutoTuner {
             let live = memory.games().into_iter().find(|game| game.process_id == foreground)?;
             let settings = tunable(&live.executable)?;
             self.is_learning = settings.latency_cut == 0 && self.choices.get(&live.process_id).is_none_or(|&made| made < MAXIMUM_CHOICES);
+            self.is_checking = settings.latency_cut > 0;
             let probe = WorkProbe::new(&live);
-            self.game = Some(Attached { executable: live.executable, process_id: live.process_id, probe, work_ms: Vec::new(), trial: None, focused_seconds: 0.0, has_focus: true, last_tick: now, next_decision: now });
+            self.game = Some(Attached {
+                executable: live.executable,
+                process_id: live.process_id,
+                probe,
+                work_ms: Vec::new(),
+                overruns_ms: Vec::new(),
+                last_frame: None,
+                queue: QueueWatch::default(),
+                focused_seconds: 0.0,
+                has_focus: true,
+                last_tick: now,
+                last_decision: now,
+                next_decision: now,
+            });
             return None;
         };
 
@@ -114,8 +126,15 @@ impl AutoTuner {
             return None;
         }
         game.focused_seconds += elapsed;
-        if self.is_learning {
-            game.work_ms.extend(game.probe.new_frame_ms(memory));
+        if let Some(frame) = game.probe.new_frame(memory) {
+            game.last_frame = Some(frame);
+            if self.is_learning {
+                game.work_ms.push(frame.work_ms());
+            }
+            if self.is_checking && game.focused_seconds >= SETTLING_SECONDS {
+                let settings = settings_of(&game.executable)?;
+                game.overruns_ms.push(frame.latency_ms - settings.target_ms() * (1.0 - f64::from(settings.latency_cut) / 100.0));
+            }
         }
         if now < game.next_decision {
             return None;
@@ -126,28 +145,25 @@ impl AutoTuner {
             self.game = None;
             return None;
         };
-        let seconds = game.focused_seconds;
-        if let Some(trial) = game.trial {
-            let cut = game.judge(trial, memory, &settings)?;
-            return Some((game.executable.clone(), cut));
+        if let Some(is_relieving) = game.watch_queue(memory, &settings, now) {
+            // Whatever was measured with the card at its limit says nothing about the game without it.
+            game.start_over();
+            return Some((game.executable.clone(), Tuning::GpuRelief(is_relieving)));
         }
+        if settings.is_relieving_gpu || game.last_frame.is_some_and(|frame| frame.is_queued()) {
+            game.start_over();
+            return None;
+        }
+        let seconds = game.focused_seconds;
         let late_share = game.probe.late_share(memory, settings.target_ms(), JUDGED_SECONDS, LATE_RATIO)?;
         let cut = if settings.latency_cut > 0 {
-            (seconds >= SETTLING_SECONDS && late_share >= HARMFUL_LATE_SHARE).then_some(0)?
+            self.is_checking = seconds < CHECKED_SECONDS;
+            // Without the driver's report nothing would show a cut that makes frames uneven on screen.
+            let is_overrun = !self.is_checking && (game.last_frame.is_none() || game.overruns());
+            (seconds >= SETTLING_SECONDS && (is_overrun || late_share >= HARMFUL_LATE_SHARE)).then_some(0)?
         } else if !self.is_learning {
             return None;
         } else {
-            if seconds >= LEARNING_SECONDS && game.work_ms.is_empty() {
-                self.is_learning = false;
-                self.choices.insert(game.process_id, MAXIMUM_CHOICES);
-                let late_share = game.probe.late_share(memory, settings.target_ms(), TRIAL_SECONDS, TRIAL_LATE_RATIO)?;
-                if late_share > TRIAL_LATE_SHARE {
-                    return None;
-                }
-                game.trial = Some(Trial { step: 0, fps: settings.fps });
-                game.focused_seconds = 0.0;
-                return Some((game.executable.clone(), TRIAL_CUTS[0]));
-            }
             let has_learned = seconds >= LEARNING_SECONDS && game.work_ms.len() >= MINIMUM_SAMPLES;
             if !has_learned {
                 self.is_learning = seconds < GIVE_UP_SECONDS;
@@ -161,36 +177,33 @@ impl AutoTuner {
             Some(cut_for(&mut game.work_ms, settings.target_ms())).filter(|&cut| cut >= SMALLEST_USEFUL_CUT)?
         };
         self.is_learning = cut == 0 && self.choices.get(&game.process_id).is_none_or(|&made| made < MAXIMUM_CHOICES);
-        game.work_ms = Vec::new();
-        game.focused_seconds = 0.0;
-        Some((game.executable.clone(), cut))
+        self.is_checking = cut > 0;
+        game.start_over();
+        Some((game.executable.clone(), Tuning::LatencyCut(cut)))
     }
 }
 
 impl Attached {
-    /// The next cut: a larger one if this made nothing late, the previous one if it did, or `None` while unknown.
-    fn judge(&mut self, trial: Trial, memory: &SharedMemory, settings: &LimitSettings) -> Option<i32> {
-        if settings.fps != trial.fps {
-            self.trial = None;
-            return None;
-        }
-        let judged_seconds = self.focused_seconds - SETTLING_SECONDS;
-        if judged_seconds < 1.0 {
-            return None;
-        }
-        let late_share = self.probe.late_share(memory, settings.target_ms(), judged_seconds, TRIAL_LATE_RATIO)?;
-        let is_over = self.focused_seconds >= TRIAL_SECONDS;
-        if late_share > FAILED_LATE_SHARE || is_over && late_share > TRIAL_LATE_SHARE {
-            self.trial = None;
-            self.focused_seconds = 0.0;
-            return Some(trial.proven_cut());
-        }
-        if !is_over {
-            return None;
-        }
+    fn start_over(&mut self) {
+        self.work_ms = Vec::new();
+        self.overruns_ms = Vec::new();
         self.focused_seconds = 0.0;
-        self.trial = Some(Trial { step: trial.step + 1, ..trial }).filter(|next| next.step < TRIAL_CUTS.len());
-        self.trial.map(|next| TRIAL_CUTS[next.step])
+    }
+
+    /// Whether to start or stop lending the game to Reflex. Only the NVIDIA driver reports the queue, and only there Reflex exists.
+    fn watch_queue(&mut self, memory: &SharedMemory, settings: &LimitSettings, now: f64) -> Option<bool> {
+        // Time out of focus does not count.
+        let elapsed = (now - std::mem::replace(&mut self.last_decision, now)).min(MAXIMUM_STEP_SECONDS);
+        let is_queued = self.last_frame?.is_queued();
+        let is_at_limit = self.probe.average_ms(memory, settings.target_ms(), JUDGED_SECONDS) <= settings.target_ms() * HELD_RATIO;
+        self.queue.observe(elapsed, settings.is_relieving_gpu, is_queued, is_at_limit)
+    }
+
+    /// Whether the graphics card often finishes after the moment the frame should be on screen.
+    fn overruns(&mut self) -> bool {
+        let overruns = std::mem::take(&mut self.overruns_ms);
+        let harmful = overruns.iter().filter(|&&ms| ms > OVERRUN_MS).count();
+        overruns.len() >= MINIMUM_CHECKED && harmful as f64 / overruns.len() as f64 > HARMFUL_OVERRUN_SHARE
     }
 }
 

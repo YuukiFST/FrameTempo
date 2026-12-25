@@ -31,6 +31,8 @@ pub struct LimitSettings {
     pub mode: LimiterMode,
     /// Percentage of the frame waited before the game reads input, instead of after. Only applies to `FrontEdgeSync`.
     pub latency_cut: i32,
+    /// Precise lent to Reflex while the graphics card cannot keep up, so frames do not pile up in front of it.
+    pub is_relieving_gpu: bool,
 }
 
 pub const MAXIMUM_LATENCY_CUT: i32 = 90;
@@ -42,6 +44,10 @@ impl LimitSettings {
 
     pub fn is_precise(&self) -> bool {
         self.fps > 0.0 && self.mode == LimiterMode::FrontEdgeSync
+    }
+
+    pub fn rtss_mode(&self) -> LimiterMode {
+        if self.is_relieving_gpu && self.is_precise() { LimiterMode::Reflex } else { self.mode }
     }
 
     /// Changes the limit while keeping the time the game has to build the frame.

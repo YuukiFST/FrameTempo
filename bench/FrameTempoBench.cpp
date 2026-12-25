@@ -1,6 +1,6 @@
 // Synthetic game to compare limiters: reads the "input", simulates work, draws the readings panel and presents.
 // Usage: FrameTempoBench.exe [--fullscreen] [--seconds N --out frames.csv]
-//      [--scenario uniform|drift|gpu|step] [--seed N] [--warmup N]      The keys are listed at the bottom of the window.
+//      [--scenario uniform|drift|gpu|step|saturated] [--seed N] [--warmup N]      The keys are listed at the bottom of the window.
 #define NOMINMAX
 #include "PresentTrace.h"
 #include "FrameStats.h"
@@ -24,7 +24,7 @@ static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_KEYDOWN:
         if (w == VK_ESCAPE) DestroyWindow(window);
         if (w == VK_F11) toggleFullscreen = true;
-        if (w >= '1' && w <= '4') { scenario = static_cast<Scenario>(w - '1'); restart = true; }
+        if (w >= '1' && w <= '5') { scenario = static_cast<Scenario>(w - '1'); restart = true; }
         if (w == 'R') restart = true;
         return 0;
     }
@@ -63,7 +63,7 @@ static const wchar_t* LimiterName() {
 }
 
 static const wchar_t* LoadName() {
-    static const wchar_t* const names[] = { L"Random", L"Drifting", L"GPU", L"Menu, then heavy" };
+    static const wchar_t* const names[] = { L"Random", L"Drifting", L"GPU", L"Menu, then heavy", L"GPU at its limit" };
     return names[static_cast<int>(scenario)];
 }
 
@@ -87,7 +87,8 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
             if (!wcscmp(name, L"drift")) scenario = Scenario::Drift;
             else if (!wcscmp(name, L"gpu")) scenario = Scenario::Gpu;
             else if (!wcscmp(name, L"step")) scenario = Scenario::Step;
-            else if (wcscmp(name, L"uniform")) { MessageBoxW(nullptr, L"Unknown scenario. Use uniform, drift, gpu or step.", L"FrameTempo Bench", MB_ICONERROR); return 1; }
+            else if (!wcscmp(name, L"saturated")) scenario = Scenario::Saturated;
+            else if (wcscmp(name, L"uniform")) { MessageBoxW(nullptr, L"Unknown scenario. Use uniform, drift, gpu, step or saturated.", L"FrameTempo Bench", MB_ICONERROR); return 1; }
         }
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -138,7 +139,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
             run = { LimiterName(), LoadName(), Ms(f.input - runStart) / 1000, cpuPercent, PrivateMb(), runFrames, RefreshRate(window) };
             screen.Update(history.Summarize(5), run);
         }
-        screen.Draw(scenario == Scenario::Gpu ? Workload::OverdrawLayers : 0);
+        screen.Draw(Workload::Layers(scenario));
         // The wait completes the drawn amount of work counting the drawing above, so the chart does not change the load.
         const double workMs = workload.NextMs(Ms(f.input - runStart) / 1000);
         for (const long long until = f.input + static_cast<long long>(workMs * Frequency / 1000); Now() < until;) YieldProcessor();

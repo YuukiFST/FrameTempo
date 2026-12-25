@@ -1,5 +1,5 @@
 // Compares FrameTempo with framepacer and every RTSS mode in interleaved rounds, rotating the order, and prints the median of each. framepacer only takes part when FRAMEPACER_DIR is set.
-// node compare.mjs [--rounds 5] [--fps 60,144,280] [--scenario uniform,drift,gpu] [--seconds 10] [--only "FrameTempo,RTSS front edge"]
+// node compare.mjs [--rounds 5] [--fps 60,144,280] [--scenario uniform,drift,gpu,saturated] [--seconds 10] [--only "FrameTempo,RTSS front edge"]
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -19,9 +19,10 @@ const variants = {
   "RTSS Reflex, sleep after Present": ["--limiter", "rtss", "--profile", "SyncLimiter=3,ReflexSleep=2"],
 };
 const limiters = options.only?.split(",") ?? Object.keys(variants);
-const columns = ["fps", "pace_error_us_p50", "pace_error_us_p99", "pace_stddev_us", "late_percent", "animation_error_us_p99", "latency_us_mean", "latency_us_p99", "measured_cpu_percent", "unmatched"];
-// FrameTempo learns for 30 s, and the load changes over time: everyone waits the same so they measure the same frames.
-const WARMUP = "45";
+const columns = ["fps", "pace_error_us_p50", "pace_error_us_p99", "pace_stddev_us", "late_percent", "animation_error_us_p99", "latency_us_mean", "latency_us_p99", "measured_cpu_percent", "unmatched",
+  ...process.env.PRESENTMON ? ["screen_error_us_p50", "screen_error_us_p99", "screen_latency_us_mean", "screen_latency_us_p99"] : []];
+// FrameTempo learns for 30 s, and the load changes over time: in drift everyone waits the same so they measure the same frames.
+const WARMUP = "45", STATIONARY_WARMUP = "5";
 const bench = fileURLToPath(new URL("bench.mjs", import.meta.url));
 
 console.log(["scenario", "cap", "limiter", ...columns].join("\t"));
@@ -31,7 +32,7 @@ for (const scenario of options.scenario.split(",")) for (const fps of options.fp
     for (let i = 0; i < limiters.length; i++) {
       const limiter = limiters[(i + round) % limiters.length];
       const run = measure(process.execPath, [bench, ...variants[limiter], "--fps", fps, "--scenario", scenario,
-        "--seed", String(round + 1), "--warmup", WARMUP, "--seconds", options.seconds], { encoding: "utf8" });
+        "--seed", String(round + 1), "--warmup", limiter === "FrameTempo" || scenario === "drift" ? WARMUP : STATIONARY_WARMUP, "--seconds", options.seconds], { encoding: "utf8" });
       if (run.status !== 0) throw new Error(run.stderr);
       runs[limiter].push(JSON.parse(run.stdout));
     }

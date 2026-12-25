@@ -4,17 +4,20 @@
 #include <cmath>
 #include <random>
 
-enum class Scenario { Uniform, Drift, Gpu, Step };
+enum class Scenario { Uniform, Drift, Gpu, Step, Saturated };
 
 // Uniform: 1.5 to 3 ms, independent draws. Drift: a load that changes slowly, with spikes, as in a match.
 // Gpu: little CPU and the graphics card busy with OverdrawLayers full-screen layers. Step: light menu for 10 s, then a heavy scene.
+// Saturated: more layers than the card can draw at the limit, so frames pile up in front of it.
 class Workload {
 public:
-    static constexpr int OverdrawLayers = 60;
+    static constexpr int OverdrawLayers = 60, SaturatedLayers = 330;
     Workload(Scenario scenario, unsigned seed) : scenario_(scenario), random_(seed) { srand(seed); }
 
+    static int Layers(Scenario scenario) { return scenario == Scenario::Gpu ? OverdrawLayers : scenario == Scenario::Saturated ? SaturatedLayers : 0; }
+
     double NextMs(double elapsedSeconds) {
-        if (scenario_ == Scenario::Gpu) return 1;
+        if (scenario_ == Scenario::Gpu || scenario_ == Scenario::Saturated) return 1;
         if (scenario_ == Scenario::Step) return (elapsedSeconds < 10 ? 1.2 : 4.2) + 0.3 * chance_(random_);
         if (scenario_ == Scenario::Uniform) return 1.5 + 1.5 * rand() / RAND_MAX;
         noise_ = 0.95 * noise_ + 0.15 * normal_(random_);

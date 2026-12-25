@@ -78,10 +78,14 @@ impl Profiles {
 
     pub fn read(&self, game: &str) -> Result<LimitSettings> {
         call(self.load, game)?;
+        let mode = LimiterMode::from_rtss(self.get(c"SyncLimiter")?);
+        // Reflex chosen by the user never carries the waits of Precise.
+        let is_relieving_gpu = mode == LimiterMode::Reflex && PRECISE_WAIT.iter().all(|&(key, value)| self.read_key(game, key) == value);
         Ok(LimitSettings {
             fps: f64::from(self.get(c"FramerateLimit")?) / f64::from(self.get(c"FramerateLimitDenominator")?.max(1)),
-            mode: LimiterMode::from_rtss(self.get(c"SyncLimiter")?),
+            mode: if is_relieving_gpu { LimiterMode::FrontEdgeSync } else { mode },
             latency_cut: self.read_key(game, LATENCY_CUT_KEY),
+            is_relieving_gpu,
         })
     }
 
@@ -91,7 +95,7 @@ impl Profiles {
         // RTSS rejects a limit above denominator * 1000, so the denominator goes first.
         self.set(c"FramerateLimitDenominator", denominator)?;
         self.set(c"FramerateLimit", (settings.fps * f64::from(denominator)).round() as u32)?;
-        self.set(c"SyncLimiter", settings.mode as u32)?;
+        self.set(c"SyncLimiter", settings.rtss_mode() as u32)?;
         if game != GLOBAL && self.get(c"AppDetectionLevel")? == 0 {
             self.set(c"AppDetectionLevel", 1)?;
         }
@@ -116,6 +120,12 @@ impl Profiles {
 
     pub fn write_latency_cut(&self, game: &str, cut: i32) -> Result<()> {
         self.write_key(game, LATENCY_CUT_KEY, (cut > 0).then_some(cut))?;
+        self.notify_rtss();
+        Ok(())
+    }
+
+    pub fn write_gpu_relief(&self, game: &str, settings: &LimitSettings) -> Result<()> {
+        self.write_key(game, "SyncLimiter", Some(settings.rtss_mode() as i32))?;
         self.notify_rtss();
         Ok(())
     }

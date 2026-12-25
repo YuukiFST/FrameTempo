@@ -1,7 +1,8 @@
 // Measures an FPS limiter with dist/FrameTempoBench.exe and prints JSON. Requires an administrator terminal and RTSS open.
 // node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Key=value,...] --fps 144 [--seconds 6] [--warmup 3] [--keep frames.csv]
-//               [--scenario uniform|drift|gpu|step] [--seed 42]
+//               [--scenario uniform|drift|gpu|step|saturated] [--seed 42]
 // frametempo: opens dist/FrameTempo.exe minimized and lets it tune itself during the warmup, which must be 45 s for it to choose the latency cut.
+// PRESENTMON points to the PresentMon 2 console executable and adds the screen_* columns: pace and latency up to the screen, not just up to Windows.
 // framepacer: FRAMEPACER_DIR points to a disposable copy of its folder, whose settings.ini is rewritten.
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -27,12 +28,23 @@ try {
   writeFileSync(profilePath, profileText());
   if (options.limiter === "framepacer") await startFramepacer();
   if (options.limiter === "frametempo") await startFrameTempo();
-  const log = join(work, "frames.csv");
+  const log = join(work, "frames.csv"), screenLog = join(work, "screen.csv");
+  const monitor = process.env.PRESENTMON && spawn(process.env.PRESENTMON, ["--process_name", "FrameTempoBench.exe", "--output_file", screenLog, "--v1_metrics", "--qpc_time",
+    "--terminate_on_proc_exit", "--stop_existing_session", "--session_name", "FrameTempoBenchScreen"], { stdio: "ignore" });
+  const hasFinished = monitor && new Promise(resolve => monitor.once("exit", resolve));
+  if (monitor) await new Promise(resolve => setTimeout(resolve, 1000));
   const run = spawnSync(game, ["--fullscreen", "--seconds", String(warmup + Number(options.seconds)), "--out", log,
     "--warmup", String(warmup), "--scenario", options.scenario, "--seed", options.seed], { encoding: "utf8" });
   if (run.status !== 0) throw new Error(`The game exited with ${run.status} ${run.error ?? ""}`);
   if (options.keep) copyFileSync(log, options.keep);
   result = analyze(readFileSync(log, "utf8"));
+  if (monitor) {
+    // PresentMon sometimes misses the end of the game, so its session is closed from outside.
+    const patience = setTimeout(() => spawnSync(process.env.PRESENTMON, ["--terminate_existing_session", "--session_name", "FrameTempoBenchScreen"]), 3000);
+    await hasFinished;
+    clearTimeout(patience);
+    Object.assign(result, analyzeScreen(readFileSync(log, "utf8"), readFileSync(screenLog, "utf8")));
+  }
 } finally {
   app?.kill();
   if (options.limiter === "framepacer") spawnSync("taskkill", ["/IM", "framepacer.exe", "/F"]);
@@ -88,6 +100,30 @@ function analyze(csv) {
     latency_us_p50: round(percentile(latency, 50)), late_percent: round(100 * intervals.filter(v => v > 1e6 / fps + 500).length / intervals.length, 2),
     animation_error_us_p50: round(percentile(animation, 50), 1), animation_error_us_p99: round(percentile(animation, 99), 1),
     game_cpu_percent: round(cpu), measured_cpu_percent: measuredCpu, unmatched, frames: frames.length,
+  };
+}
+
+// Joins each frame of the game with the moment PresentMon saw it reach the screen.
+function analyzeScreen(gameCsv, screenCsv) {
+  const [header, ...lines] = gameCsv.trim().split(/\r?\n/);
+  const [, frequency, start] = header.match(/freq=(\d+).* start=(\d+)/).map(Number);
+  const [names, ...rows] = screenCsv.trim().split(/\r?\n/).map(line => line.split(","));
+  const [presentAt, untilDisplayed, dropped] = ["QPCTime", "msUntilDisplayed", "Dropped"].map(name => names.indexOf(name));
+  const shown = rows.filter(row => row[dropped] === "0").map(row => ({ present: Number(row[presentAt]), screen: Number(row[presentAt]) + Number(row[untilDisplayed]) * frequency / 1000 }));
+  const frames = [];
+  let next = 0;
+  for (const line of lines) {
+    const [input, , , handoff] = line.split(",").map(Number);
+    while (next < shown.length && shown[next].present < handoff - frequency / 5000) next++;
+    if (next < shown.length && Math.abs(shown[next].present - handoff) < frequency / 5000 && input >= start + warmup * frequency) frames.push({ input, screen: shown[next].screen });
+  }
+  if (frames.length < 100) throw new Error(`Only ${frames.length} frames seen on the screen.`);
+  const us = ticks => ticks / frequency * 1e6;
+  const intervals = frames.slice(1).map((f, i) => us(f.screen - frames[i].screen)), typical = percentile(intervals, 50);
+  const latency = frames.map(f => us(f.screen - f.input));
+  return {
+    screen_error_us_p50: round(percentile(intervals.map(v => Math.abs(v - typical)), 50), 1), screen_error_us_p99: round(percentile(intervals.map(v => Math.abs(v - typical)), 99), 1),
+    screen_latency_us_mean: round(mean(latency)), screen_latency_us_p99: round(percentile(latency, 99)),
   };
 }
 

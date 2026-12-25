@@ -129,7 +129,7 @@ impl App {
     }
 
     pub fn choose_mode(&mut self, index: usize) {
-        self.apply(LimitSettings { mode: MODES[index].0, ..self.selected_game().settings });
+        self.apply(LimitSettings { mode: MODES[index].0, is_relieving_gpu: false, ..self.selected_game().settings });
     }
 }
 

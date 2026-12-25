@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::settings::LimitSettings;
+use crate::tuning::Tuning;
 
 impl App {
     /// One reading of the automatic tuning. Returns whether a game is being measured, which needs frequent readings.
@@ -9,17 +10,25 @@ impl App {
         let Some(memory) = &self.memory else { return false };
         let games = &self.games;
         let settings_of = |name: &str| games.iter().find(|game| !game.is_global() && game.name.eq_ignore_ascii_case(name)).map(|game| game.settings);
-        if let Some((name, latency_cut)) = self.tuner.tick(memory, settings_of) {
-            self.apply_latency_cut(&name, latency_cut);
+        if let Some((name, change)) = self.tuner.tick(memory, settings_of) {
+            self.apply_tuning(&name, change);
         }
         self.tuner.is_sampling()
     }
 
-    fn apply_latency_cut(&mut self, name: &str, latency_cut: i32) {
+    fn apply_tuning(&mut self, name: &str, change: Tuning) {
         let (Some(index), Some(profiles)) = (self.find(name), &self.profiles) else { return };
         let game = &mut self.games[index];
-        match profiles.write_latency_cut(&game.name, latency_cut) {
-            Ok(()) => game.settings.latency_cut = latency_cut,
+        let settings = match change {
+            Tuning::LatencyCut(latency_cut) => LimitSettings { latency_cut, ..game.settings },
+            Tuning::GpuRelief(is_relieving_gpu) => LimitSettings { is_relieving_gpu, ..game.settings },
+        };
+        let written = match change {
+            Tuning::LatencyCut(latency_cut) => profiles.write_latency_cut(&game.name, latency_cut),
+            Tuning::GpuRelief(_) => profiles.write_gpu_relief(&game.name, &settings),
+        };
+        match written {
+            Ok(()) => game.settings = settings,
             Err(error) => self.report(&error),
         }
     }

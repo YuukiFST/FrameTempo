@@ -163,7 +163,7 @@ private:
 
     void DrawKeys() {
         const D2D1_SIZE_F size = panel_->GetSize();
-        Text(L"1 Random load     2 Drifting load     3 GPU load     4 Menu, then heavy scene     R Restart     F11 Full screen     Esc Quit",
+        Text(L"1 Random load     2 Drifting load     3 GPU load     4 Menu, then heavy scene     5 GPU at its limit     R Restart     F11 Full screen     Esc Quit",
             rows_.Get(), { Margin, size.height - 36, size.width - Margin, size.height - 12 }, gray_.Get());
     }
 

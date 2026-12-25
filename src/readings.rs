@@ -13,8 +13,9 @@ pub struct Readings {
 
 impl Readings {
     pub fn new(settings: &LimitSettings, live: &LiveGame) -> Self {
-        // From input to delivery: in Precise it is the time set aside for the frame; in the others, the game's own work.
-        let latency = if settings.is_precise() { Some(settings.target_ms() * (1.0 - f64::from(settings.latency_cut) / 100.0)) } else { live.work_ms };
+        // Without the driver's report, Precise still knows the time it sets aside for each frame.
+        let reserved = settings.is_precise().then(|| settings.target_ms() * (1.0 - f64::from(settings.latency_cut) / 100.0));
+        let latency = live.frame.map(|frame| frame.latency_ms).or(reserved);
         let mut recent_fps: Vec<u32> = live.slowest_ms.iter().map(|ms| (1000.0 / ms).round() as u32).collect();
         recent_fps.sort_unstable();
         recent_fps.dedup();

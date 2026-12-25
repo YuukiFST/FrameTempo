@@ -21,6 +21,10 @@ const FRAMETIME_POSITION: usize = 5020;
 const BLOCK: usize = 16;
 const SIMULATION_START: usize = 0x2418;
 const PRESENT_START: usize = 0x2438;
+const GPU_START: usize = 0x2468;
+const GPU_END: usize = 0x2470;
+const GPU_ACTIVE: usize = 0x2478;
+const GPU_FRAME: usize = 0x247C;
 const STALE_AFTER_MS: i32 = 2500;
 
 pub struct LiveGame {
@@ -28,11 +32,41 @@ pub struct LiveGame {
     pub executable: String,
     pub process_id: u32,
     pub fps: f64,
-    /// The game's work in the last frame; `None` when the driver does not report it.
-    pub work_ms: Option<f64>,
+    /// How the last frame went; `None` when the driver does not report it.
+    pub frame: Option<FrameTimes>,
     /// The slowest frame of each group of `BLOCK` frames, oldest to newest, in milliseconds.
     pub slowest_ms: Vec<f64>,
     entry: usize,
+}
+
+/// One frame, in milliseconds.
+#[derive(Clone, Copy)]
+pub struct FrameTimes {
+    /// Identifies the frame.
+    start: u64,
+    /// The game's own work, up to Present, without the limiter's wait.
+    cpu_ms: f64,
+    /// How long the graphics card worked on it.
+    gpu_ms: f64,
+    /// From the start of the frame until the graphics card finished it: within 0.2 ms of reaching the screen.
+    pub latency_ms: f64,
+    /// How long it waited for the graphics card to finish the frames before it.
+    queue_ms: f64,
+    /// The time between the ends of the last two frames on the graphics card.
+    interval_ms: f64,
+}
+
+impl FrameTimes {
+    /// The time the frame needs from start to end. The card usually gets the bulk of the work at Present, so the two add up;
+    /// in a game that overlaps them this asks for more than it needs, which costs latency but never pace.
+    pub fn work_ms(&self) -> f64 {
+        self.cpu_ms + self.gpu_ms
+    }
+
+    /// Whether whole frames pile up in front of the graphics card, each one adding its time to the latency.
+    pub fn is_queued(&self) -> bool {
+        self.queue_ms > self.interval_ms && self.gpu_ms > 0.8 * self.interval_ms
+    }
 }
 
 /// The mapping only exists while RTSS is open, and a reopened RTSS creates another: callers reopen it when they see no games.
@@ -91,7 +125,7 @@ impl SharedMemory {
             slowest_ms: self.slowest_frames(entry),
             process_id,
             fps: 1000.0 * f64::from(self.u32(entry + FRAMES)) / f64::from(elapsed),
-            work_ms: self.work(entry).map(|(_, ms)| ms),
+            frame: self.frame(entry),
             entry,
         })
     }
@@ -108,17 +142,24 @@ impl SharedMemory {
             .collect()
     }
 
-    /// When the last frame started and how long the game worked on it, up to Present, without the limiter's wait.
     /// RTSS gets these markers from the NVIDIA driver; on other cards the fields stay zero.
-    fn work(&self, entry: usize) -> Option<(u64, f64)> {
+    fn frame(&self, entry: usize) -> Option<FrameTimes> {
         if self.u32(4) < WORK_VERSION {
             return None;
         }
-        let start: u64 = self.read(entry + SIMULATION_START);
-        let present: u64 = self.read(entry + PRESENT_START);
+        let [start, present, gpu_start, gpu_end] = [SIMULATION_START, PRESENT_START, GPU_START, GPU_END].map(|field| self.read::<u64>(entry + field));
+        let [gpu_active, interval] = [GPU_ACTIVE, GPU_FRAME].map(|field| f64::from(self.u32(entry + field)) / 1000.0);
         // The game writes while we read: a start that changed midway mixes two frames.
         let is_torn = start != self.read::<u64>(entry + SIMULATION_START);
-        (!is_torn && start != 0 && present > start).then(|| (start, (present - start) as f64 / 1000.0))
+        let ms = |from: u64, to: u64| to.saturating_sub(from) as f64 / 1000.0;
+        (!is_torn && start != 0 && present > start && gpu_end > start).then(|| FrameTimes {
+            start,
+            cpu_ms: ms(start, present),
+            gpu_ms: gpu_active,
+            latency_ms: ms(start, gpu_end),
+            queue_ms: ms(present, gpu_start),
+            interval_ms: interval,
+        })
     }
 
     fn u32(&self, offset: usize) -> u32 {
@@ -143,7 +184,7 @@ impl Drop for SharedMemory {
     }
 }
 
-/// Follows a game and hands over each frame's work only once.
+/// Follows a game and hands over each frame only once.
 pub struct WorkProbe {
     entry: usize,
     process_id: u32,
@@ -155,8 +196,7 @@ impl WorkProbe {
         Self { entry: game.entry, process_id: game.process_id, last_start: 0 }
     }
 
-    /// The share of the last `seconds` of frames that took more than `ratio` times the expected time, graphics card time
-    /// included. Works on any card.
+    /// The share of the last `seconds` of frames that took more than `ratio` times the expected time. Works on any card.
     pub fn late_share(&self, memory: &SharedMemory, target_ms: f64, seconds: f64, ratio: f64) -> Option<f64> {
         if memory.u32(self.entry) != self.process_id {
             return None;
@@ -170,13 +210,21 @@ impl WorkProbe {
         Some(late as f64 / count as f64)
     }
 
+    /// The average time between the last `seconds` of frames.
+    pub fn average_ms(&self, memory: &SharedMemory, target_ms: f64, seconds: f64) -> f64 {
+        let count = ((seconds * 1000.0 / target_ms) as usize).clamp(1, FRAMETIME_COUNT);
+        let next = memory.u32(self.entry + FRAMETIME_POSITION) as usize % FRAMETIME_COUNT;
+        let total: f64 = (1..=count).map(|age| f64::from(memory.u32(self.entry + FRAMETIMES + 4 * ((next + FRAMETIME_COUNT - age) % FRAMETIME_COUNT)))).sum();
+        total / count as f64 / 1000.0
+    }
+
     /// `None` while there is no new frame.
-    pub fn new_frame_ms(&mut self, memory: &SharedMemory) -> Option<f64> {
-        let (start, ms) = memory.work(self.entry)?;
-        if start == self.last_start || memory.u32(self.entry) != self.process_id {
+    pub fn new_frame(&mut self, memory: &SharedMemory) -> Option<FrameTimes> {
+        let frame = memory.frame(self.entry)?;
+        if frame.start == self.last_start || memory.u32(self.entry) != self.process_id {
             return None;
         }
-        self.last_start = start;
-        Some(ms)
+        self.last_start = frame.start;
+        Some(frame)
     }
 }

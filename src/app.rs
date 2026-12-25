@@ -244,7 +244,7 @@ impl App {
         let Some(profiles) = &self.profiles else { return Ok(()) };
         let current = profiles.read(name)?.fps;
         let fps = if current > 0.0 { current } else { self.last_limit_of(name) };
-        profiles.write(name, &LimitSettings { fps, mode: LimiterMode::FrontEdgeSync, latency_cut: 0 })
+        profiles.write(name, &LimitSettings { fps, mode: LimiterMode::FrontEdgeSync, latency_cut: 0, is_relieving_gpu: false })
     }
 
     pub fn remove_selected(&mut self) {
