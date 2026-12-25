@@ -25,6 +25,8 @@ const GPU_START: usize = 0x2468;
 const GPU_END: usize = 0x2470;
 const GPU_ACTIVE: usize = 0x2478;
 const GPU_FRAME: usize = 0x247C;
+/// How much of a long frame counts in an average, in frames: an isolated hitch says nothing about whether the game holds its limit.
+const LONGEST_COUNTED: f64 = 1.5;
 const STALE_AFTER_MS: i32 = 2500;
 
 pub struct LiveGame {
@@ -214,8 +216,11 @@ impl WorkProbe {
     pub fn average_ms(&self, memory: &SharedMemory, target_ms: f64, seconds: f64) -> f64 {
         let count = ((seconds * 1000.0 / target_ms) as usize).clamp(1, FRAMETIME_COUNT);
         let next = memory.u32(self.entry + FRAMETIME_POSITION) as usize % FRAMETIME_COUNT;
-        let total: f64 = (1..=count).map(|age| f64::from(memory.u32(self.entry + FRAMETIMES + 4 * ((next + FRAMETIME_COUNT - age) % FRAMETIME_COUNT)))).sum();
-        total / count as f64 / 1000.0
+        let total: f64 = (1..=count)
+            .map(|age| memory.u32(self.entry + FRAMETIMES + 4 * ((next + FRAMETIME_COUNT - age) % FRAMETIME_COUNT)))
+            .map(|microseconds| (f64::from(microseconds) / 1000.0).min(target_ms * LONGEST_COUNTED))
+            .sum();
+        total / count as f64
     }
 
     /// `None` while there is no new frame.

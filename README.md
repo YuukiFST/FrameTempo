@@ -25,12 +25,13 @@ To remove the limit, drag to the start or type `0`.
 
 | Your situation | Limit to use |
 |---|---|
-| Monitor with G-Sync or FreeSync | A few FPS below the refresh rate, such as 140 on a 144 Hz monitor, so the game stays in the variable range |
-| Monitor without it | The refresh rate, or an even fraction of it if the game cannot keep up: 144, 72 or 48 on 144 Hz |
+| Monitor with G-Sync or FreeSync | A little below the refresh rate, so the game stays in the variable range: **160** on 165 Hz, **232** on 240 Hz |
+| Monitor without it | The refresh rate, or an even fraction of it if the game cannot keep up: 165 or 82.5 on 165 Hz, 240, 120 or 80 on 240 Hz |
 | The FPS keeps dropping below the limit | A lower number, one the game holds in heavy scenes. No limiter can fix frames that are not ready in time |
 | Less heat, noise or battery use | The lowest number that still feels smooth to you, such as 60 |
 
 The first two rows are general advice, not something measured in the [comparison](#comparing-limiters).
+The gap grows with the refresh rate because what must be left over is time, about 0.15 ms per frame.
 
 ### Mode
 
@@ -43,8 +44,8 @@ The mode belongs to the selected game. Click its name in the bottom right corner
 | **Back edge** | Another way for RTSS to time the wait. In our tests it performed almost the same as Async | Only if a game stutters in Precise |
 | **Reflex** | Leaves the wait to the NVIDIA driver. In our tests it was close to Async, except with the card at its limit, where its latency is far lower | Games that support NVIDIA Reflex, on an NVIDIA card, if you want it all the time. Precise already uses it by itself while the card is at its limit |
 
-How much latency Async saves depends on the game: from 1.0 to 5.2 ms less than Precise in the [comparison](#comparing-limiters).
-With the graphics card at its limit it is the other way around: Async took 38.6 ms and Precise 11.5 ms.
+How much latency Async saves depends on the game: from 1.0 to 3.8 ms less than Precise in the [comparison](#comparing-limiters).
+With the graphics card at its limit it is the other way around: Async took 38.8 ms and Precise 11.5 ms.
 In RTSS itself, Precise appears as *front edge sync*.
 
 ### All other games
@@ -73,7 +74,8 @@ This deletes the game's RTSS profile, including any other RTSS setting saved in 
 Part of the wait moves to before the game reads the mouse, so each frame uses fresher input.
 
 - **It measures before changing anything:** after 30 seconds of play in the foreground, FrameTempo adds up the time the processor and the graphics card spend on each frame, and picks a cut that fits 99.8% of them.
-- **Then it checks the result:** if frames start finishing late, it undoes the cut and measures once more, in case the first measurement only caught the menu.
+- **Then it keeps checking for as long as you play:** if the FPS falls even 0.5% below the limit or frames start finishing late, it undoes the cut and measures once more.
+  This covers a match much heavier than the menu it measured first.
 - **In a game with frequent spikes there may be nothing left to cut,** so it stays as it is: pace comes first.
 - **The chosen cut is saved** and applies from the start the next time the game opens.
 
@@ -95,14 +97,14 @@ The mode shown in the window stays **Precise**.
 Open `FrameTempoBench.exe`: it runs like a game and shows pace, latency, charts and the limiter it detected.
 Keys 1 to 5 change the load and F11 toggles full screen.
 
-We tested 7 situations, measuring each frame until it reached the screen.
+We tested 8 situations, at 165 and 240 FPS, measuring each frame until it reached the screen.
 This is how many of them each limiter won, ties included:
 
 | Best result in | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|
-| Smooth motion | 🟢 **7 of 7** | 🟢 **7 of 7** | 1 of 7 |
-| Fast reaction | 1 of 7 | 0 of 7 | 🟢 **6 of 7** |
-| Low CPU use | 🟢 **6 of 7** | 1 of 7 | 1 of 7 |
+| Smooth motion | 🟢 **7 of 8** | 🟢 **7 of 8** | 2 of 8 |
+| Fast reaction | 2 of 8 | 0 of 8 | 🟢 **6 of 8** |
+| Low CPU use | 🟢 **6 of 8** | 2 of 8 | 2 of 8 |
 
 FrameTempo is as smooth as front edge, the steadiest RTSS mode, and reacts at least as fast in every situation.
 Async reacts faster while the PC has room to spare, but its frames come out uneven.
@@ -112,7 +114,7 @@ In the tables below lower is better, and 🟢 marks the best result in each row;
 - **Steady:** every frame takes about the same work.
 - **Variable:** the work drifts and has spikes, as in a real match.
 - **Graphics card:** the card does most of the work, with time to spare.
-- **Graphics card at its limit:** the card can only draw about 103 FPS, so the 144 FPS limit is never reached.
+- **Graphics card at its limit:** the card can only draw about 103 FPS, so the limit is never reached.
 
 ### Is the motion smooth?
 
@@ -120,16 +122,18 @@ How far the time between two frames on the screen strays from the usual, in 99% 
 
 | Load | FPS limit | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|
-| Steady | 60 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.4 ms |
-| Steady | 144 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.3 ms |
-| Variable, with spikes | 60 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 3.9 ms |
-| Variable, with spikes | 144 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 3.9 ms |
-| Graphics card | 60 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.3 ms |
-| Graphics card | 144 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.5 ms |
-| Graphics card at its limit | 144 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** |
+| Steady | 165 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.4 ms |
+| Steady | 240 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.4 ms |
+| Variable, with spikes | 165 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 0.6 ms |
+| Variable, with spikes | 240 | 🟢 **1.2 ms** | 🟢 **1.2 ms** | 2.0 ms |
+| Graphics card | 165 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.6 ms |
+| Graphics card | 240 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 1.8 ms |
+| Graphics card at its limit | 165 | 0.2 ms | 0.2 ms | 🟢 **0.1 ms** |
+| Graphics card at its limit | 240 | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** |
 
-Frames that left the game more than 0.5 ms late were equally rare with FrameTempo and front edge: at most 0.07%, except with the card at its limit, where no limiter can reach 144 FPS.
-With async they reached 23% in the steady load.
+Frames that left the game more than 0.5 ms late were equally rare with FrameTempo and front edge: at most 0.6%, except with the card at its limit, where the limit is out of reach.
+With async they reached 22% in the steady load.
+In the variable load at 240 FPS the spikes alone take longer than a frame, so no limiter can hide them.
 
 ### How fast does it react?
 
@@ -137,19 +141,20 @@ Average time from reading the mouse until the frame reaches the screen; the moni
 
 | Load | FPS limit | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|
-| Steady | 60 | 3.5 ms | 16.9 ms | 🟢 **2.5 ms** |
-| Steady | 144 | 3.5 ms | 7.1 ms | 🟢 **2.5 ms** |
-| Variable, with spikes | 60 | 7.7 ms | 16.9 ms | 🟢 **2.5 ms** |
-| Variable, with spikes | 144 | 7.1 ms | 7.1 ms | 🟢 **2.5 ms** |
-| Graphics card | 60 | 3.7 ms | 16.9 ms | 🟢 **2.1 ms** |
-| Graphics card | 144 | 3.9 ms | 7.1 ms | 🟢 **2.1 ms** |
-| Graphics card at its limit | 144 | 🟢 **11.5 ms** | 38.6 ms | 38.6 ms |
+| Steady | 165 | 3.5 ms | 6.2 ms | 🟢 **2.5 ms** |
+| Steady | 240 | 3.5 ms | 4.3 ms | 🟢 **2.5 ms** |
+| Variable, with spikes | 165 | 6.2 ms | 6.2 ms | 🟢 **2.4 ms** |
+| Variable, with spikes | 240 | 4.4 ms | 4.4 ms | 🟢 **2.5 ms** |
+| Graphics card | 165 | 3.9 ms | 6.2 ms | 🟢 **2.1 ms** |
+| Graphics card | 240 | 4.2 ms | 4.3 ms | 🟢 **2.1 ms** |
+| Graphics card at its limit | 165 | 🟢 **11.5 ms** | 38.8 ms | 38.8 ms |
+| Graphics card at its limit | 240 | 🟢 **11.5 ms** | 38.8 ms | 38.8 ms |
 
 With the card at its limit, frames pile up in front of it and each one adds its time to the latency.
 FrameTempo notices this and empties the queue; the numbers are from after it did.
 
 In the other rows async wins because it delivers each frame as soon as it is ready, so its latency is just the game's own work.
-Delivering on pace means waiting for the slowest frame, and that wait is the difference, from 1.0 to 5.2 ms.
+Delivering on pace means waiting for the slowest frame, and that wait is the difference, from 1.0 to 3.8 ms.
 
 ### How much CPU does it use?
 
@@ -157,13 +162,14 @@ CPU time used by the game with the limiter in it, where 100% is one full core.
 
 | Load | FPS limit | FrameTempo | RTSS front edge | RTSS async |
 |---|--:|--:|--:|--:|
-| Steady | 60 | 🟢 **23%** | 41% | 42% |
-| Steady | 144 | 🟢 **53%** | 66% | 68% |
-| Variable, with spikes | 60 | 🟢 **21%** | 41% | 42% |
-| Variable, with spikes | 144 | 🟢 **42%** | 67% | 69% |
-| Graphics card | 60 | 🟢 **12%** | 35% | 36% |
-| Graphics card | 144 | 🟢 **29%** | 46% | 47% |
-| Graphics card at its limit | 144 | 55% | 🟢 **13%** | 🟢 **13%** |
+| Steady | 165 | 🟢 **60%** | 89% | 92% |
+| Steady | 240 | 🟢 **98%** | 102% | 106% |
+| Variable, with spikes | 165 | 🟢 **47%** | 87% | 90% |
+| Variable, with spikes | 240 | 🟢 **72%** | 102% | 106% |
+| Graphics card | 165 | 🟢 **33%** | 52% | 53% |
+| Graphics card | 240 | 🟢 **47%** | 103% | 105% |
+| Graphics card at its limit | 165 | 55% | 🟢 **13%** | 🟢 **13%** |
+| Graphics card at its limit | 240 | 55% | 🟢 **13%** | 🟢 **13%** |
 
 Keeping the queue empty costs CPU, which a game limited by the graphics card usually has to spare.
 

@@ -24,14 +24,17 @@ const SMALLEST_USEFUL_CUT: i32 = 4;
 const STEADY_LATE_SHARE: f64 = 0.02;
 const HARMFUL_LATE_SHARE: f64 = 0.04;
 const LATE_RATIO: f64 = 1.15;
-/// After a change, the frames in the RTSS memory are still the ones from before it.
+/// After a change or a return to the game, the frames in the RTSS memory are still the ones from before it.
 const SETTLING_SECONDS: f64 = 5.0;
 const JUDGED_SECONDS: f64 = 3.0;
 /// An average this close to the target means the game holds the limit, even when single frames vary.
 const HELD_RATIO: f64 = 1.02;
-/// Every cut is checked against what reaches the screen, also those saved by versions that ignored the graphics card.
-const CHECKED_SECONDS: f64 = SETTLING_SECONDS + 12.0;
-const MINIMUM_CHECKED: usize = 200;
+/// Work that no longer fits in the time a cut leaves makes every frame a little slow, so FPS drops with no frame late enough to stand out.
+const CUT_HELD_RATIO: f64 = 1.005;
+/// How long a cut goes without the driver's report before it is taken back.
+const REPORT_SECONDS: f64 = 17.0;
+/// The cut is judged for as long as the game runs, so each group must be large enough for chance alone not to condemn it.
+const MINIMUM_CHECKED: usize = 1000;
 const OVERRUN_MS: f64 = 0.5;
 const HARMFUL_OVERRUN_SHARE: f64 = 0.01;
 /// The second covers the common case of the first having measured only the menu.
@@ -47,6 +50,8 @@ pub enum Tuning {
 struct Attached {
     executable: String,
     process_id: u32,
+    /// The limit the measurements below were taken with.
+    fps: f64,
     probe: WorkProbe,
     work_ms: Vec<f64>,
     /// How far each frame went past the time the current cut leaves for it.
@@ -55,6 +60,8 @@ struct Attached {
     queue: QueueWatch,
     /// How long the game has been in the foreground since the last change. Leaving it pauses, without losing what was measured.
     focused_seconds: f64,
+    /// The same, but starting again on every return to the game.
+    settled_seconds: f64,
     has_focus: bool,
     last_tick: f64,
     last_decision: f64,
@@ -71,7 +78,7 @@ pub struct AutoTuner {
     choices: HashMap<u32, u32>,
     /// The current game is still being measured for a choice.
     is_learning: bool,
-    /// The current cut is still being checked.
+    /// The current game has a cut, which is checked for as long as it runs: a match can be much heavier than its menu.
     is_checking: bool,
 }
 
@@ -99,12 +106,14 @@ impl AutoTuner {
             self.game = Some(Attached {
                 executable: live.executable,
                 process_id: live.process_id,
+                fps: settings.fps,
                 probe,
                 work_ms: Vec::new(),
                 overruns_ms: Vec::new(),
                 last_frame: None,
                 queue: QueueWatch::default(),
                 focused_seconds: 0.0,
+                settled_seconds: 0.0,
                 has_focus: true,
                 last_tick: now,
                 last_decision: now,
@@ -122,16 +131,19 @@ impl AutoTuner {
             let is_live = |process_id: u32| live.iter().any(|game| game.process_id == process_id);
             if !is_live(game.process_id) || is_live(foreground) {
                 self.game = None;
+            } else {
+                game.settled_seconds = 0.0;
             }
             return None;
         }
         game.focused_seconds += elapsed;
+        game.settled_seconds += elapsed;
         if let Some(frame) = game.probe.new_frame(memory) {
             game.last_frame = Some(frame);
             if self.is_learning {
                 game.work_ms.push(frame.work_ms());
             }
-            if self.is_checking && game.focused_seconds >= SETTLING_SECONDS {
+            if self.is_checking && game.settled_seconds >= SETTLING_SECONDS {
                 let settings = settings_of(&game.executable)?;
                 game.overruns_ms.push(frame.latency_ms - settings.target_ms() * (1.0 - f64::from(settings.latency_cut) / 100.0));
             }
@@ -145,6 +157,11 @@ impl AutoTuner {
             self.game = None;
             return None;
         };
+        if std::mem::replace(&mut game.fps, settings.fps) != settings.fps {
+            // Frames on time for the old limit would look late for a higher one.
+            game.start_over();
+            return None;
+        }
         if let Some(is_relieving) = game.watch_queue(memory, &settings, now) {
             // Whatever was measured with the card at its limit says nothing about the game without it.
             game.start_over();
@@ -154,14 +171,18 @@ impl AutoTuner {
             game.start_over();
             return None;
         }
+        if game.settled_seconds < SETTLING_SECONDS {
+            return None;
+        }
         let seconds = game.focused_seconds;
         let late_share = game.probe.late_share(memory, settings.target_ms(), JUDGED_SECONDS, LATE_RATIO)?;
         let cut = if settings.latency_cut > 0 {
-            self.is_checking = seconds < CHECKED_SECONDS;
             // Without the driver's report nothing would show a cut that makes frames uneven on screen.
-            let is_overrun = !self.is_checking && (game.last_frame.is_none() || game.overruns());
-            (seconds >= SETTLING_SECONDS && (is_overrun || late_share >= HARMFUL_LATE_SHARE)).then_some(0)?
+            let is_unreported = seconds >= REPORT_SECONDS && game.last_frame.is_none();
+            let is_slow = game.probe.average_ms(memory, settings.target_ms(), JUDGED_SECONDS) > settings.target_ms() * CUT_HELD_RATIO;
+            (is_unreported || is_slow || late_share >= HARMFUL_LATE_SHARE || game.overruns()).then_some(0)?
         } else if !self.is_learning {
+            self.is_checking = false;
             return None;
         } else {
             let has_learned = seconds >= LEARNING_SECONDS && game.work_ms.len() >= MINIMUM_SAMPLES;
@@ -188,6 +209,7 @@ impl Attached {
         self.work_ms = Vec::new();
         self.overruns_ms = Vec::new();
         self.focused_seconds = 0.0;
+        self.settled_seconds = 0.0;
     }
 
     /// Whether to start or stop lending the game to Reflex. Only the NVIDIA driver reports the queue, and only there Reflex exists.
@@ -201,9 +223,12 @@ impl Attached {
 
     /// Whether the graphics card often finishes after the moment the frame should be on screen.
     fn overruns(&mut self) -> bool {
+        if self.overruns_ms.len() < MINIMUM_CHECKED {
+            return false;
+        }
         let overruns = std::mem::take(&mut self.overruns_ms);
         let harmful = overruns.iter().filter(|&&ms| ms > OVERRUN_MS).count();
-        overruns.len() >= MINIMUM_CHECKED && harmful as f64 / overruns.len() as f64 > HARMFUL_OVERRUN_SHARE
+        harmful as f64 / overruns.len() as f64 > HARMFUL_OVERRUN_SHARE
     }
 }
 

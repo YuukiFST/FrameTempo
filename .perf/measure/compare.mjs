@@ -1,11 +1,11 @@
 // Compares FrameTempo with framepacer and every RTSS mode in interleaved rounds, rotating the order, and prints the median of each. framepacer only takes part when FRAMEPACER_DIR is set.
-// node compare.mjs [--rounds 5] [--fps 60,144,280] [--scenario uniform,drift,gpu,saturated] [--seconds 10] [--only "FrameTempo,RTSS front edge"]
+// node compare.mjs [--rounds 5] [--fps 165,240] [--scenario uniform,drift,gpu,saturated] [--seconds 10] [--only "FrameTempo,RTSS front edge"]
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options } = parseArgs({ options: {
-  rounds: { type: "string", default: "5" }, fps: { type: "string", default: "60,144,280" },
+  rounds: { type: "string", default: "5" }, fps: { type: "string", default: "165,240" },
   only: { type: "string" }, scenario: { type: "string", default: "uniform,drift,gpu" }, seconds: { type: "string", default: "10" },
 } });
 // The RTSS modes keep the factory waits, as for someone who picks them in its own window.

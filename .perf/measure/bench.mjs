@@ -1,5 +1,5 @@
 // Measures an FPS limiter with dist/FrameTempoBench.exe and prints JSON. Requires an administrator terminal and RTSS open.
-// node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Key=value,...] --fps 144 [--seconds 6] [--warmup 3] [--keep frames.csv]
+// node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
 //               [--scenario uniform|drift|gpu|step|saturated] [--seed 42]
 // frametempo: opens dist/FrameTempo.exe minimized and lets it tune itself during the warmup, which must be 45 s for it to choose the latency cut.
 // PRESENTMON points to the PresentMon 2 console executable and adds the screen_* columns: pace and latency up to the screen, not just up to Windows.
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options } = parseArgs({ options: {
-  limiter: { type: "string", default: "rtss" }, profile: { type: "string", default: "" }, fps: { type: "string", default: "144" },
+  limiter: { type: "string", default: "rtss" }, profile: { type: "string", default: "" }, fps: { type: "string", default: "240" },
   seconds: { type: "string", default: "6" }, warmup: { type: "string", default: "3" }, keep: { type: "string" },
   scenario: { type: "string", default: "uniform" }, seed: { type: "string", default: "42" },
 } });
