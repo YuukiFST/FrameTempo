@@ -1,0 +1,216 @@
+//! Decides when each frame leaves the game and when the next one starts.
+//!
+//! A finished frame waits before Present until its turn, so frames come out evenly. The rest of the wait moves to after Present,
+//! before the game reads its input for the next frame, so that only the time the frame needs passes between input and screen.
+
+use crate::clock::{MS, US, Waiter, now};
+use crate::gpu::Timeline;
+use crate::reserve::Reserve;
+use std::collections::VecDeque;
+
+/// After a late frame the following ones leave earlier by this share of the period, which no one can see, until the
+/// lost time is recovered. Leaving all at once would put a short frame after each long one.
+const CATCH_UP: f64 = 0.003;
+/// Time lost beyond this many frames stays lost: it was a loading screen, not a slow frame.
+const LARGEST_DEBT: i64 = 2;
+/// How long the card may stand still between frames, as a share of its frame: the price of not having a queue.
+const IDLE_SHARE: f64 = 0.01;
+const IDLE_NS: i64 = 30 * US;
+
+struct Pending {
+    frame: u64,
+    scheduled: i64,
+    started: i64,
+    ready: i64,
+    released: i64,
+}
+
+/// Keeps frames from piling up in front of a card that cannot keep up: the next frame only starts when the card is
+/// about to need it.
+struct Queue {
+    finished_at: i64,
+    finished_frame: u64,
+    /// The average time between two finished frames.
+    interval: f64,
+    /// How long before the card is free the next frame has to start.
+    lead: f64,
+    has_settled: bool,
+}
+
+impl Queue {
+    fn finish(&mut self, frame: u64, at: i64) {
+        const SMOOTHING: f64 = 0.1;
+        if self.finished_frame > 0 && frame > self.finished_frame {
+            let interval = (at - self.finished_at) as f64 / (frame - self.finished_frame) as f64;
+            self.interval = if self.interval == 0.0 { interval } else { self.interval + SMOOTHING * (interval - self.interval) };
+        }
+        (self.finished_frame, self.finished_at) = (frame, at);
+    }
+
+    /// The card stood still for `idle` waiting for a frame. A frame that comes to the card late is seen as a stutter, so one
+    /// of them is answered at once and the lead comes back slowly: only a few frames in a thousand arrive late.
+    fn adjust(&mut self, idle: i64) {
+        /// Until the first late frame, there is still the initial guess to get away from.
+        const FIRST_RETURN: f64 = 0.01;
+        const RETURN: f64 = 0.001;
+        let largest = 2.0 * self.interval;
+        let excess = idle as f64 - IDLE_SHARE * self.interval - IDLE_NS as f64;
+        if excess > 0.0 {
+            (self.lead, self.has_settled) = (self.lead + excess, true);
+        } else {
+            self.lead *= 1.0 - if self.has_settled { RETURN } else { FIRST_RETURN };
+        }
+        if self.lead >= largest {
+            // The card is not the one setting the pace.
+            (self.lead, self.has_settled) = (largest, false);
+        }
+    }
+
+    /// When to start the next frame, with `waiting` frames still on the card.
+    fn start(&self, waiting: usize) -> i64 {
+        if waiting == 0 || self.finished_frame == 0 {
+            return 0;
+        }
+        self.finished_at + (waiting as f64 * self.interval - self.lead) as i64
+    }
+}
+
+/// What the last frame was like, for FrameTempo to show.
+pub struct Report {
+    pub released: i64,
+    pub latency: Option<i64>,
+    pub reserve: i64,
+}
+
+pub struct Pacer {
+    waiter: Waiter,
+    reserve: Reserve,
+    queue: Queue,
+    timeline: Option<Box<dyn Timeline>>,
+    pending: VecDeque<Pending>,
+    frame: u64,
+    /// How many followed frames in a row the card finished as soon as it got them.
+    light_frames: u32,
+    /// The frame being presented: when the game finished it and when it is due out.
+    ready: i64,
+    due: Option<i64>,
+    is_followed: bool,
+    /// When the last frame was due out, or left if it was late.
+    released: Option<i64>,
+    debt: i64,
+    scheduled: i64,
+    started: i64,
+    reserved: i64,
+}
+
+impl Pacer {
+    pub fn new(timeline: Option<Box<dyn Timeline>>) -> Self {
+        Self {
+            waiter: Waiter::new(),
+            reserve: Reserve::new(),
+            queue: Queue { finished_at: 0, finished_frame: 0, interval: 0.0, lead: f64::MAX, has_settled: false },
+            timeline,
+            pending: VecDeque::new(),
+            frame: 0,
+            light_frames: 0,
+            ready: 0,
+            due: None,
+            is_followed: false,
+            released: None,
+            debt: 0,
+            scheduled: 0,
+            started: 0,
+            reserved: 0,
+        }
+    }
+
+    /// Holds the finished frame until its turn. `period` is in nanoseconds; 0 means no limit.
+    /// Nothing but the wait's end may come between it and Present, or its duration would show up in the pace.
+    pub fn before_present(&mut self, period: i64) {
+        self.ready = now();
+        self.frame += 1;
+        if period == 0 {
+            (self.due, self.debt) = (None, 0);
+            self.pending.clear();
+            return;
+        }
+        self.is_followed = self.follows(self.frame) && self.timeline.as_mut().is_some_and(|timeline| timeline.end(self.frame));
+        self.due = self.released.map(|last| last + period - self.debt.min((period as f64 * CATCH_UP) as i64));
+        if let Some(due) = self.due.filter(|&due| self.ready < due) {
+            self.waiter.until(due);
+        }
+    }
+
+    /// Notes how the frame went and holds the next one, which has not read its input yet, until it is time to start it.
+    pub fn after_present(&mut self, period: i64) -> Report {
+        if period == 0 {
+            (self.released, self.started) = (None, 0);
+            return Report { released: self.ready, latency: None, reserve: 0 };
+        }
+        let due = self.due.unwrap_or(self.ready);
+        let released = self.ready.max(due);
+        if let Some(last) = self.released {
+            self.debt = (self.debt + released - last - period).clamp(0, LARGEST_DEBT * period);
+        }
+        self.released = Some(released);
+
+        let mut latency = None;
+        if self.started > 0 {
+            let current = Pending { frame: self.frame, scheduled: self.scheduled, started: self.started, ready: self.ready, released };
+            if self.is_followed {
+                self.pending.push_back(current);
+            } else {
+                latency = Some(self.settle(&current, self.ready));
+            }
+        }
+        if self.follows(self.frame + 1)
+            && let Some(timeline) = &mut self.timeline
+        {
+            timeline.begin(self.frame + 1);
+        }
+        latency = self.settle_finished().or(latency);
+        self.reserved = self.reserve.next(period);
+        let report = Report { released, latency, reserve: self.reserved };
+
+        let start = (released + period - self.reserved).max(self.queue.start(self.pending.len()));
+        let returned = now();
+        // A wrong forecast of the card must not stop the game for longer than a frame of its own.
+        let latest = returned + period.max(self.queue.interval as i64).min(100 * MS);
+        let start = start.min(latest);
+        self.scheduled = if start > returned { self.waiter.before(start) } else { returned };
+        self.started = now();
+        report
+    }
+
+    /// Following a frame costs the game a few microseconds, so a card with nothing to do is only looked at now and then.
+    fn follows(&self, frame: u64) -> bool {
+        const LIGHT_AFTER: u32 = 250;
+        const LIGHT_STEP: u64 = 8;
+        self.light_frames < LIGHT_AFTER || frame.is_multiple_of(LIGHT_STEP)
+    }
+
+    /// Learns from the frames the card has finished since the last call and returns the latency of the newest.
+    fn settle_finished(&mut self) -> Option<i64> {
+        let timeline = self.timeline.as_mut()?;
+        while let Some(idle) = timeline.idle_ns() {
+            self.queue.adjust(idle);
+        }
+        let mut latency = None;
+        for (frame, at) in timeline.finished() {
+            self.queue.finish(frame, at);
+            while let Some(pending) = self.pending.pop_front_if(|pending| pending.frame <= frame) {
+                latency = Some(self.settle(&pending, at));
+            }
+        }
+        latency
+    }
+
+    fn settle(&mut self, frame: &Pending, finished: i64) -> i64 {
+        const LIGHT: i64 = 200 * US;
+        let is_light = finished - frame.ready < LIGHT;
+        self.light_frames = if is_light { self.light_frames.saturating_add(1) } else { 0 };
+        // So short a time is what it takes to hear from the card, not work of its own.
+        self.reserve.observe(if is_light { frame.ready } else { finished } - frame.scheduled);
+        frame.released.max(finished) - frame.started
+    }
+}

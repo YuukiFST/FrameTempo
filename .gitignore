@@ -8,6 +8,7 @@
 !/DESIGN.md
 !/assets/
 !/src/
+!/engine/
 !/.cargo/
 !/Cargo.toml
 !/Cargo.lock
@@ -19,3 +20,4 @@
 bin/
 obj/
 !/.perf/bin/
+/engine/target/

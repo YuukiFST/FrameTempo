@@ -1,7 +1,9 @@
 // Measures an FPS limiter with dist/FrameTempoBench.exe and prints JSON. Requires an administrator terminal and RTSS open.
-// node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
+// node bench.mjs --limiter none|rtss|frametempo|engine|framepacer [--profile Key=value,...] --fps 240 [--seconds 6] [--warmup 3] [--keep frames.csv]
 //               [--scenario uniform|drift|gpu|step|saturated] [--seed 42]
 // frametempo: opens dist/FrameTempo.exe minimized and lets it tune itself during the warmup, which must be 45 s for it to choose the latency cut.
+// engine: puts engine/target/release/FrameTempoEngine64.dll straight in the game, without FrameTempo.exe (cargo build --release --lib --examples in engine).
+//   --then 10=240,15=60 changes the limit that many seconds after the measured part starts, and adds limit_change_worst.
 // PRESENTMON points to the PresentMon 2 console executable and adds the screen_* columns: pace and latency up to the screen, not just up to Windows.
 // framepacer: FRAMEPACER_DIR points to a disposable copy of its folder, whose settings.ini is rewritten.
 import { spawn, spawnSync } from "node:child_process";
@@ -14,7 +16,7 @@ import { parseArgs } from "node:util";
 const { values: options } = parseArgs({ options: {
   limiter: { type: "string", default: "rtss" }, profile: { type: "string", default: "" }, fps: { type: "string", default: "240" },
   seconds: { type: "string", default: "6" }, warmup: { type: "string", default: "3" }, keep: { type: "string" },
-  scenario: { type: "string", default: "uniform" }, seed: { type: "string", default: "42" },
+  scenario: { type: "string", default: "uniform" }, seed: { type: "string", default: "42" }, then: { type: "string", default: "" },
 } });
 const game = fileURLToPath(new URL("../../dist/FrameTempoBench.exe", import.meta.url));
 const profilePath = "C:/Program Files (x86)/RivaTuner Statistics Server/Profiles/FrameTempoBench.exe.cfg";
@@ -28,6 +30,7 @@ try {
   writeFileSync(profilePath, profileText());
   if (options.limiter === "framepacer") await startFramepacer();
   if (options.limiter === "frametempo") await startFrameTempo();
+  if (options.limiter === "engine") startEngine();
   const log = join(work, "frames.csv"), screenLog = join(work, "screen.csv");
   const monitor = process.env.PRESENTMON && spawn(process.env.PRESENTMON, ["--process_name", "FrameTempoBench.exe", "--output_file", screenLog, "--v1_metrics", "--qpc_time",
     "--terminate_on_proc_exit", "--stop_existing_session", "--session_name", "FrameTempoBenchScreen"], { stdio: "ignore" });
@@ -43,6 +46,7 @@ try {
     const patience = setTimeout(() => spawnSync(process.env.PRESENTMON, ["--terminate_existing_session", "--session_name", "FrameTempoBenchScreen"]), 3000);
     await hasFinished;
     clearTimeout(patience);
+    if (process.env.KEEP_SCREEN) copyFileSync(screenLog, process.env.KEEP_SCREEN);
     Object.assign(result, analyzeScreen(readFileSync(log, "utf8"), readFileSync(screenLog, "utf8")));
   }
 } finally {
@@ -69,8 +73,16 @@ async function startFrameTempo() {
   await new Promise(resolve => setTimeout(resolve, 4000));
 }
 
+function startEngine() {
+  const path = fileURLToPath(new URL("../../engine/target/release/examples/limit.exe", import.meta.url));
+  // The tool attaches one second after the game opens.
+  const changes = options.then.split(",").filter(Boolean).flatMap(change => change.split("=")).map((value, i) => i % 2 ? value : String(Number(value) + warmup - 1));
+  app = spawn(path, ["FrameTempoBench.exe", options.fps, ...changes], { stdio: process.env.ENGINE_LOG ? ["ignore", "ignore", "inherit"] : "ignore" });
+}
+
 function profileText() {
   if (options.limiter === "frametempo") options.profile = "SyncLimiter=1,PassiveWaitLimit=750,ActiveWaitLimit=500,PassiveWaitThreshold=100";
+  // The engine takes its games off RTSS, whose hook would come between the wait and Windows.
   else if (options.limiter !== "rtss") return "[Hooking]\r\nEnableHooking=0\r\n";
   const extra = options.profile.split(",").filter(Boolean).join("\r\n");
   return `[OSD]\r\nEnableOSD=0\r\n[Framerate]\r\nLimit=${fps}\r\nLimitDenominator=1\r\n${extra}\r\n[Hooking]\r\nEnableHooking=1\r\n`;
