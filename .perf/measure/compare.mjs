@@ -29,8 +29,9 @@ const columns = ["fps", "pace_error_us_p50", "pace_error_us_p99", "pace_stddev_u
   ...process.env.PRESENTMON ? ["screen_error_us_p50", "screen_error_us_p99", "screen_latency_us_mean", "screen_latency_us_p99"] : []];
 // How far two rounds may be apart and still agree: smaller than any difference worth reporting.
 const AGREEMENT = { pace_error_us_p99: 100, latency_us_mean: 100, measured_cpu_percent: 3, screen_error_us_p99: 100, screen_latency_us_mean: 100 };
-// FrameTempo learns for 30 s, and the load changes over time: in drift everyone waits the same so they measure the same frames.
-const WARMUP = "40", STATIONARY_WARMUP = "5";
+// On RTSS FrameTempo learns for 30 s, and the load changes over time: in drift everyone waits the same so they measure the same frames.
+// The engine enters the game after a few seconds and learns for one.
+const WARMUP = "40", ENGINE_WARMUP = "15", STATIONARY_WARMUP = "5";
 const bench = fileURLToPath(new URL("bench.mjs", import.meta.url));
 
 console.log(["scenario", "cap", "limiter", ...columns].join("\t"));
@@ -40,12 +41,17 @@ for (const scenario of options.scenario.split(",")) for (const fps of limits(sce
     for (let i = 0; i < limiters.length; i++) {
       const limiter = limiters[(i + round) % limiters.length];
       const run = measure(process.execPath, [bench, ...variants[limiter], "--fps", fps, "--scenario", scenario,
-        "--seed", String(round + 1), "--warmup", limiter.startsWith("FrameTempo") || scenario === "drift" ? WARMUP : STATIONARY_WARMUP, "--seconds", options.seconds],
+        "--seed", String(round + 1), "--warmup", warmup(limiter, scenario), "--seconds", options.seconds],
         { encoding: "utf8", env: { ...process.env, ...limiter === "FrameTempo before" && { FRAMETEMPO: process.env.PREVIOUS } } });
       if (run.status !== 0) throw new Error(run.stderr);
       runs[limiter].push(JSON.parse(run.stdout));
     }
   for (const limiter of limiters) console.log([scenario, fps, limiter, ...columns.map(column => summary(runs[limiter].map(run => run[column])))].join("\t"));
+}
+
+function warmup(limiter, scenario) {
+  if (scenario === "drift" || (limiter !== "FrameTempo" && limiter.startsWith("FrameTempo"))) return WARMUP;
+  return limiter === "FrameTempo" ? ENGINE_WARMUP : STATIONARY_WARMUP;
 }
 
 // The card at its limit never reaches any of them, so one is enough.
