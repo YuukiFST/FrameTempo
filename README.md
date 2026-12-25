@@ -13,7 +13,7 @@ In the others nothing of ours enters: RTSS limits them if you have it, and the N
 3. Drag the game's icon to the limit, or type the number, and play.
 
 Nothing else has to be installed.
-[RTSS](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) is optional: it is worth having for games with an anticheat, where it [reacts faster](#engine-rtss-or-nvidia-driver) than the driver, and on AMD and Intel cards.
+[RTSS](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) is optional: it is worth having for games with an anticheat, where its pace is [far steadier](#engine-rtss-or-nvidia-driver) than the driver's, and on AMD and Intel cards.
 
 The limit applies immediately, except on the NVIDIA driver, where it applies when the game reopens.
 Closing FrameTempo does not close the game or remove its limit, but keep it open: it has to be running when a game starts for the engine to enter it.
@@ -58,7 +58,7 @@ FrameTempo looks for an anticheat in the game's folder, in its process and in wh
 
 On the NVIDIA driver:
 
-- **The pace is even, but the latency is not reduced.** The driver holds the finished frame, as RTSS front edge does, so the frame waits out its whole time. RTSS with FrameTempo's tuning is faster.
+- **It behaves like Async, not like Precise.** The average FPS is exact and the latency low, but the frames come out uneven: see [Async and the NVIDIA driver](#async-and-the-nvidia-driver). For smooth motion in a game with an anticheat, install RTSS.
 - **A new limit applies when the game reopens,** and FrameTempo says so if it is open.
 - **Only whole numbers:** 59.94 becomes 60.
 - **There is one mode,** and FrameTempo does not see the game's FPS.
@@ -78,8 +78,8 @@ The mode belongs to the selected game. Click its name in the bottom right corner
 **Back edge** and **Reflex** belong to RTSS and only appear when it is installed.
 
 How much latency Async saves depends on the game: from 0.9 to 3.2 ms less than Precise in the [comparison](#comparing-limiters).
-These numbers are of RTSS's async; the engine's was only tested in hidden windows.
-With the graphics card at its limit it is the other way around: RTSS's async took 38.8 ms and Precise 11.6 ms.
+With the graphics card at its limit, RTSS's async took 38.8 ms and Precise 11.6 ms.
+On our engine Async empties the card's queue too, and took 11.7 ms.
 In RTSS itself, Precise appears as *front edge sync*.
 
 ### All other games
@@ -195,6 +195,22 @@ CPU time used by the game with the limiter in it, where 100% is one full core.
 | Graphics card | 165 | 🟢 **27%** | 33% | 50% | 53% |
 | Graphics card | 240 | 🟢 **45%** | 47% | 103% | 105% |
 | Graphics card at its limit | 240 | 14% | 55% | 🟢 **13%** | 🟢 **13%** |
+
+### Async and the NVIDIA driver
+
+A separate run at 240 FPS, with the same measures as above:
+
+| Load | Measure | FrameTempo Async | NVIDIA driver | RTSS async | RTSS front edge |
+|---|---|--:|--:|--:|--:|
+| Steady | Pace | 1.4 ms | 1.4 ms | 1.4 ms | 🟢 **0.1 ms** |
+| Steady | Latency | 🟢 **2.5 ms** | 🟢 **2.5 ms** | 🟢 **2.5 ms** | 4.3 ms |
+| Steady | CPU | 🟢 **68%** | 90% | 106% | 103% |
+| Graphics card at its limit | Pace | 0.2 ms | 🟢 **0.1 ms** | 🟢 **0.1 ms** | 🟢 **0.1 ms** |
+| Graphics card at its limit | Latency | 🟢 **11.7 ms** | 38.7 ms | 38.7 ms | 38.7 ms |
+| Graphics card at its limit | CPU | 14% | 🟢 **12%** | 🟢 **13%** | 🟢 **13%** |
+
+FrameTempo Async was improved after this run, which had given it a pace of 1.5 ms and 62% of CPU in the steady load.
+The values shown there come from adding the difference seen in a hidden window, before and after: 0.14 ms less pace error and 6 points more CPU.
 
 ### Does changing the limit stutter?
 

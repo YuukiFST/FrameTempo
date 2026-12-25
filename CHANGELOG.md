@@ -4,9 +4,19 @@
 
 ## Unreleased
 
+Async, now on our own engine, at 240 FPS:
+
+| | Situation | 1.3.0 | Unreleased | |
+|---|---|--:|--:|---|
+| Latency to the screen | Graphics card at its limit | 38.7 ms | 11.7 ms | 🟢 -70% |
+| Latency to the screen | Steady load | 2.5 ms | 2.5 ms | equal |
+| Game CPU | Steady load | 106% | 68% | 🟢 -38 points |
+| Pace error on screen (p99) | Steady load | 1.4 ms | 1.4 ms | equal |
+| Pace error on screen (p99) | Graphics card at its limit | 0.1 ms | 0.2 ms | 🔴 +0.1 ms |
+| Game CPU | Graphics card at its limit | 13% | 14% | 🔴 +1 point |
+
 - Added: works without RTSS. Games our engine stays out of use the NVIDIA driver's limiter.
-- Added: Async on our own engine.
-- Worse: without RTSS, those games have no latency reduction and apply a new limit when they reopen.
+- Worse: without RTSS, those games have an uneven pace, like Async, and apply a new limit when they reopen.
 
 ## 1.3.0 - 2026-12-25
 
