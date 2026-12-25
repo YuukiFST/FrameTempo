@@ -1,7 +1,8 @@
-//! FrameTempo: limits each game's FPS, with its own engine or through RTSS, and keeps latency low on its own.
+//! FrameTempo: limits each game's FPS, with its own engine, RTSS or the graphics driver, and keeps latency low on its own.
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case)] // The executable's name.
 
+mod alone;
 mod anticheat;
 mod app;
 mod buttons;
@@ -13,12 +14,15 @@ mod icons;
 mod installation;
 mod layout;
 mod live;
+mod nvidia;
 mod paint;
 mod profiles;
+mod programs;
 mod readings;
 mod routes;
 mod settings;
 mod slider;
+mod store;
 mod tuning;
 mod view;
 mod win;

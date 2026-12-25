@@ -1,6 +1,6 @@
-//! Which limiter each game uses: our own engine inside it or RTSS from outside, and what the player said about it.
+//! Which limiter each game uses: our own engine inside it or, from outside, RTSS or the graphics driver, and what the player said about it.
 //!
-//! RTSS decides whether to enter a game when the game opens, so the choice holds until it closes and the two never share one.
+//! RTSS and the driver decide what to do with a game when it opens, so the choice holds until it closes and the two never share one.
 
 use crate::anticheat::{self, Verdict};
 use crate::engine::{self, Engine};
@@ -22,27 +22,28 @@ pub enum Choice {
     Automatic,
     /// The player says that the game has no anticheat.
     Confirmed,
-    Rtss,
+    /// RTSS or the graphics driver, whichever this PC has.
+    Outside,
     /// The engine never saw a frame of it: a graphics API it does not know.
     Unsupported,
 }
 
-const CHOICES: [(Choice, &str); 4] = [(Choice::Automatic, "auto"), (Choice::Confirmed, "confirmed"), (Choice::Rtss, "rtss"), (Choice::Unsupported, "unsupported")];
+const CHOICES: [(Choice, &str); 4] = [(Choice::Automatic, "auto"), (Choice::Confirmed, "confirmed"), (Choice::Outside, "rtss"), (Choice::Unsupported, "unsupported")];
 
 #[derive(Clone, Default)]
 struct Known {
     choice: Choice,
-    /// Since when we keep RTSS out of the game's profile, as a Windows file time. Survives a crash, so that the next start
-    /// can undo it. A game opened before it has RTSS inside.
+    /// Since when we keep the outside limiter out of the game, as a Windows file time. Survives a crash, so that the next start
+    /// can undo it. A game opened before it already has that limiter.
     taken_since: Option<u64>,
     path: String,
 }
 
-/// Why a game is on RTSS, or that it is not.
+/// Why a game is limited from outside, or that it is not.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Engine,
-    /// Allowed, but the open game started with RTSS.
+    /// Allowed, but the open game started with the other limiter.
     EngineNextTime,
     Protected(&'static str),
     Doubt(&'static str),
@@ -82,7 +83,7 @@ impl Running {
 
 pub struct Routes {
     file: PathBuf,
-    /// Without the library no game can leave RTSS.
+    /// Without the library every game is limited from outside.
     has_library: bool,
     known: BTreeMap<String, Known>,
     verdicts: BTreeMap<String, Verdict>,
@@ -101,7 +102,7 @@ pub enum Event {
     /// The verdict or the choice changed, and with it what the game's profile has to say.
     Decided(String),
     Attached(String),
-    /// The engine did not enter a game that RTSS was kept out of.
+    /// The engine did not enter a game that the outside limiter was kept out of.
     Refused(String, Option<Error>),
 }
 
@@ -130,7 +131,7 @@ impl Routes {
             (Some(&Verdict::Protected(name)), _) => Route::Protected(name),
             (Some(&Verdict::Doubt(reason)), _) => Route::Doubt(reason),
             _ if !self.has_library => Route::Doubt("FrameTempoEngine64.dll is missing"),
-            (_, Choice::Rtss) => Route::Chosen,
+            (_, Choice::Outside) => Route::Chosen,
             (_, Choice::Unsupported) => Route::Unsupported,
             (Some(Verdict::Unknown), Choice::Automatic) => Route::Unknown,
             (Some(Verdict::Clean | Verdict::Unknown), _) => Route::Engine,
@@ -263,7 +264,7 @@ impl Routes {
             return events;
         }
         self.see(foreground, started);
-        // One opened before that has RTSS inside.
+        // One opened before that already has the other limiter.
         if self.taken_since(&game).is_some_and(|since| started >= since) {
             if route == Route::Engine {
                 self.enter(game, foreground, process, path);

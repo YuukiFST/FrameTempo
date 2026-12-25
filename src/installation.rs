@@ -6,7 +6,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RegGetValueW};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL};
+use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_SHOWMINNOACTIVE};
 
 pub struct Installation {
     directory: PathBuf,
@@ -39,7 +39,7 @@ impl Installation {
 
     pub fn start_if_closed(&self) {
         if rtss_window().is_null() {
-            open(&self.executable().to_string_lossy(), Some(&self.directory.to_string_lossy()), SW_SHOWMINNOACTIVE);
+            open_minimized(&self.executable().to_string_lossy(), &self.directory.to_string_lossy());
         }
     }
 }
@@ -54,14 +54,8 @@ fn window_titled(title: &str) -> HWND {
     unsafe { FindWindowW(null(), wide(title).as_ptr()) }
 }
 
-pub fn open_page(url: &str) {
-    open(url, None, SW_SHOWNORMAL);
-}
-
-fn open(target: &str, directory: Option<&str>, show: i32) {
-    let (verb, target, directory) = (wide("open"), wide(target), directory.map(wide));
+fn open_minimized(executable: &str, directory: &str) {
+    let (verb, executable, directory) = (wide("open"), wide(executable), wide(directory));
     // SAFETY: all the texts end in zero and live until the call ends.
-    unsafe {
-        ShellExecuteW(null_mut(), verb.as_ptr(), target.as_ptr(), null(), directory.as_ref().map_or(null(), |d| d.as_ptr()), show);
-    }
+    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), executable.as_ptr(), null(), directory.as_ptr(), SW_SHOWMINNOACTIVE) };
 }

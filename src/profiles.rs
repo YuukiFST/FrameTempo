@@ -13,6 +13,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::WindowsProgramming::{GetPrivateProfileIntW, WritePrivateProfileStringW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+/// The name of the settings for every game without its own.
 pub const GLOBAL: &str = "";
 const FRACTIONAL_DENOMINATOR: u32 = 1000;
 const UPDATE_SETTINGS_MESSAGE: u32 = WM_APP + 100;

@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::settings::LimitSettings;
+use crate::store::Store;
 use crate::tuning::Tuning;
 
 impl App {
@@ -18,7 +19,7 @@ impl App {
     }
 
     fn apply_tuning(&mut self, name: &str, change: Tuning) {
-        let (Some(index), Some(profiles)) = (self.find(name), &self.profiles) else { return };
+        let (Some(index), Some(profiles)) = (self.find(name), self.store.as_ref().and_then(Store::rtss)) else { return };
         let game = &mut self.games[index];
         let settings = match change {
             Tuning::LatencyCut(latency_cut) => LimitSettings { latency_cut, ..game.settings },
@@ -36,7 +37,7 @@ impl App {
 
     /// Version 1.0 profiles get today's waits, and the cut is learned again.
     pub(super) fn upgrade_outdated_profiles(&mut self) {
-        let Some(profiles) = &self.profiles else { return };
+        let Some(profiles) = self.store.as_ref().and_then(Store::rtss) else { return };
         let mut failure = None;
         for game in self.games.iter_mut().filter(|game| profiles.is_outdated(&game.name)) {
             let settings = LimitSettings { latency_cut: 0, ..game.settings };

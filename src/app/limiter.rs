@@ -1,8 +1,9 @@
-//! Keeps each game on the limiter that suits it, our engine or RTSS, and says which one it is.
+//! Keeps each game on the limiter that suits it, our engine or the one from outside, and says which one it is.
 
 use super::{App, NoticeAction};
 use crate::routes::{Choice, Event, Route};
-use crate::settings::LimiterMode;
+use crate::settings::{LimitSettings, LimiterMode};
+use crate::store::Outside;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 /// What the mode menu says about the selected game's limiter.
@@ -17,34 +18,49 @@ pub struct LimiterAction {
 }
 
 impl App {
-    /// Everything FrameTempo kept RTSS out of goes back to it, so that no game is left without a limiter.
-    pub fn let_rtss_in_everywhere(&mut self) {
+    pub(super) fn outside(&self) -> Outside {
+        self.store.as_ref().map_or(Outside::Nothing, |store| store.outside())
+    }
+
+    /// Everything FrameTempo kept the outside limiter out of goes back to it, so that no game is left without a limiter.
+    pub fn let_outside_in_everywhere(&mut self) {
         for game in self.routes.taken() {
-            self.keep_rtss_out(&game, false);
+            self.keep_outside_out(&game, false);
         }
     }
 
-    /// After a crash RTSS is still out of the games the engine took. They stay that way until their check ends, because one
+    /// After a crash the outside limiter is still out of the games the engine took. They stay that way until their check ends, because one
     /// opened meanwhile has no limiter and the engine can still enter it.
     pub(super) fn recover_taken_games(&mut self) {
         // Without the list there is no telling which games are gone.
         if self.games.is_empty() {
             return;
         }
+        self.hand_games_to_driver();
         for game in self.routes.taken() {
             if self.find(&game).is_none() {
                 self.routes.set_taken(&game, false);
-            } else if let Some(Err(error)) = self.profiles.as_ref().map(|profiles| profiles.let_rtss_in(&game, false)) {
+            } else if let Some(Err(error)) = self.store.as_ref().map(|store| store.let_in(&game, false)) {
                 self.report(&error);
             }
         }
     }
 
-    /// Brings the engines and RTSS up to date with profiles that changed outside FrameTempo.
+    /// The first time without RTSS, the driver knows none of the limits copied from it.
+    fn hand_games_to_driver(&mut self) {
+        let Some(store) = self.store.as_ref().filter(|store| store.rtss().is_none()) else { return };
+        let games = self.games.iter().filter(|game| !self.routes.is_taken(&game.name));
+        let failure = games.filter_map(|game| store.let_in(&game.name, true).err()).last();
+        if let Some(error) = failure {
+            self.report(&error);
+        }
+    }
+
+    /// Brings the engines and the outside limiter up to date with profiles that changed outside FrameTempo.
     pub(super) fn apply_to_engines(&mut self) {
-        let games: Vec<(String, f64)> = self.games.iter().filter(|game| !game.is_global()).map(|game| (game.name.clone(), game.settings.fps)).collect();
-        for (name, fps) in games {
-            self.set_engine_limit(&name, fps);
+        let games: Vec<(String, LimitSettings)> = self.games.iter().filter(|game| !game.is_global()).map(|game| (game.name.clone(), game.settings)).collect();
+        for (name, settings) in games {
+            self.set_engine_limit(&name, settings);
             self.decide_limiter(&name);
         }
     }
@@ -60,27 +76,27 @@ impl App {
         }
     }
 
-    /// The engine only does what Precise does; the other modes belong to RTSS.
+    /// The engine does Precise and Async; the other modes belong to RTSS.
     pub(super) fn decide_limiter(&mut self, game: &str) {
         let Some(index) = self.find(game).filter(|&index| !self.games[index].is_global()) else { return };
         let is_taken = self.routes.is_taken(game);
         // While the game is checked again, nothing changes.
         let is_allowed = self.routes.route(game) == Route::Engine || (is_taken && self.routes.is_checking(game));
-        let wants_engine = self.games[index].settings.mode == LimiterMode::FrontEdgeSync && is_allowed;
+        let wants_engine = is_engine_mode(self.games[index].settings.mode) && is_allowed;
         if wants_engine != is_taken {
-            self.keep_rtss_out(game, wants_engine);
+            self.keep_outside_out(game, wants_engine);
         }
     }
 
-    pub(super) fn keep_rtss_out(&mut self, game: &str, is_out: bool) {
-        let Some(profiles) = &self.profiles else { return };
+    pub(super) fn keep_outside_out(&mut self, game: &str, is_out: bool) {
+        let Some(store) = &self.store else { return };
         // Noted before the profile changes and forgotten after, so that a crash in between can still be undone.
         if is_out {
             self.routes.set_taken(game, true);
         }
-        // The profile of a removed game is not recreated only to let RTSS in.
+        // The profile of a removed game is not recreated only to let it in.
         if self.games.iter().any(|other| other.name.eq_ignore_ascii_case(game))
-            && let Err(error) = profiles.let_rtss_in(game, !is_out)
+            && let Err(error) = store.let_in(game, !is_out)
         {
             if is_out {
                 self.routes.set_taken(game, false);
@@ -93,16 +109,17 @@ impl App {
     }
 
     pub(super) fn leave_engine(&mut self, game: &str) {
-        // RTSS stays out of the open game, so the engine applies the limit of all other games in its place.
-        let fps = self.games.iter().find(|game| game.is_global()).map_or(0.0, |global| global.settings.fps);
-        self.set_engine_limit(game, fps);
+        // The outside limiter stays out of the open game, so the engine applies the limit of all other games in its place.
+        if let Some(global) = self.games.iter().find(|game| game.is_global()) {
+            self.set_engine_limit(game, global.settings);
+        }
         self.routes.detach(game);
         self.routes.set_taken(game, false);
     }
 
-    pub(super) fn set_engine_limit(&self, game: &str, fps: f64) {
+    pub(super) fn set_engine_limit(&self, game: &str, settings: LimitSettings) {
         for engine in self.routes.engines_of(game) {
-            engine.limit(fps, false);
+            engine.limit(settings.fps, settings.mode == LimiterMode::Async);
         }
     }
 
@@ -114,14 +131,16 @@ impl App {
             match event {
                 Event::Decided(game) => self.decide_limiter(&game),
                 Event::Attached(game) => {
-                    let fps = self.find(&game).map_or(0.0, |index| self.games[index].settings.fps);
-                    self.set_engine_limit(&game, fps);
+                    if let Some(index) = self.find(&game) {
+                        self.set_engine_limit(&game, self.games[index].settings);
+                    }
                 }
                 Event::Refused(game, error) => {
                     self.decide_limiter(&game);
                     let reason = error.map_or_else(|| "FrameTempo's engine stayed out of the game.".to_owned(), |error| error.to_string());
                     let title = self.title_of(&game);
-                    self.show_notice(&format!("{reason} Restart {title} to limit it through RTSS."), NoticeAction::Dismiss);
+                    let next = self.next_limiter(&title);
+                    self.show_notice(&format!("{reason} {next}"), NoticeAction::Dismiss);
                 }
             }
             self.show_mode();
@@ -133,7 +152,25 @@ impl App {
             self.decide_limiter(&game);
             self.show_mode();
             let title = self.title_of(&game);
-            self.show_notice(&format!("FrameTempo's engine can't follow {title}. Restart the game to limit it through RTSS."), NoticeAction::Dismiss);
+            let next = self.next_limiter(&title);
+            self.show_notice(&format!("FrameTempo's engine can't follow {title}. {next}"), NoticeAction::Dismiss);
+        }
+    }
+
+    fn next_limiter(&self, title: &str) -> String {
+        match self.outside() {
+            Outside::Rtss => format!("Restart {title} to limit it through RTSS."),
+            Outside::Driver => format!("Restart {title} to limit it through the NVIDIA driver."),
+            Outside::Nothing => "Without RTSS or an NVIDIA card, nothing else can limit it.".to_owned(),
+        }
+    }
+
+    /// The driver reads its limit when the game opens, so a change in the middle of a match would look broken.
+    pub(super) fn explain_delay(&mut self, game: &str) {
+        let is_on_driver = self.outside() == Outside::Driver && !self.routes.is_taken(game) && !game.is_empty();
+        if is_on_driver && crate::win::is_process_running(game) {
+            let title = self.title_of(game);
+            self.show_notice(&format!("The NVIDIA driver applies the new limit when {title} reopens."), NoticeAction::Dismiss);
         }
     }
 
@@ -156,28 +193,43 @@ impl App {
             return String::new();
         }
         let has_engine = self.games.get(self.selected).is_some_and(|game| self.routes.engine_of(&game.name).is_some());
-        let is_precise = self.games[self.selected].settings.mode == LimiterMode::FrontEdgeSync;
+        let can_use_engine = is_engine_mode(self.games[self.selected].settings.mode);
         match self.selected_route() {
-            _ if has_engine && !is_precise => format!("{mode} once it reopens"),
-            Some(Route::Engine) if is_precise => format!("{mode}, own engine"),
+            _ if has_engine && !can_use_engine => format!("{mode} once it reopens"),
+            Some(Route::Engine) if can_use_engine => format!("{mode}, own engine"),
             _ if has_engine => format!("{mode}, own engine"),
-            _ => format!("{mode}, RTSS"),
+            _ => match self.outside() {
+                Outside::Rtss => format!("{mode}, RTSS"),
+                // It has a single way of limiting, so there is no mode to name.
+                Outside::Driver => "NVIDIA driver".to_owned(),
+                Outside::Nothing => "Not limited".to_owned(),
+            },
         }
     }
 
-    /// `None` for the row of all other games, which are always on RTSS.
+    /// `None` for the row of all other games, which the engine never enters.
     pub fn limiter_menu(&self) -> Option<LimiterMenu> {
         const USE_ENGINE: LimiterAction = LimiterAction { label: "Use FrameTempo's engine", choice: Choice::Automatic };
-        let on_rtss = |reason: &str| format!("On RTSS: {reason}");
+        let outside = self.outside();
+        let on_outside = |reason: &str| match outside {
+            Outside::Rtss => format!("On RTSS: {reason}"),
+            Outside::Driver => format!("On the NVIDIA driver: {reason}"),
+            Outside::Nothing => format!("Not limited: {reason}"),
+        };
+        let (leave, stay) = match outside {
+            Outside::Rtss => ("Use RTSS instead", "Stay on RTSS"),
+            Outside::Driver => ("Use the NVIDIA driver instead", "Stay on the NVIDIA driver"),
+            Outside::Nothing => ("Leave it without a limit", "Leave it without a limit"),
+        };
         let (status, action) = match self.selected_route()? {
-            Route::Engine => ("On FrameTempo's engine".to_owned(), Some(LimiterAction { label: "Use RTSS instead", choice: Choice::Rtss })),
-            Route::EngineNextTime => (on_rtss("the engine starts when the game reopens"), Some(LimiterAction { label: "Stay on RTSS", choice: Choice::Rtss })),
-            Route::Protected(anticheat) => (on_rtss(&format!("the game uses {anticheat}")), None),
-            Route::Doubt(reason) => (on_rtss(&lowercase_first(reason)), None),
-            Route::Unknown => (on_rtss("it may have an anticheat"), Some(LimiterAction { label: "It has no anticheat\u{2026}", choice: Choice::Confirmed })),
-            Route::Chosen => (on_rtss("you chose it"), Some(USE_ENGINE)),
-            Route::Unsupported => (on_rtss("the engine can't follow this game"), Some(LimiterAction { label: "Try the engine again", ..USE_ENGINE })),
-            Route::Pending => (on_rtss("open the game once to check it"), None),
+            Route::Engine => ("On FrameTempo's engine".to_owned(), Some(LimiterAction { label: leave, choice: Choice::Outside })),
+            Route::EngineNextTime => (on_outside("the engine starts when the game reopens"), Some(LimiterAction { label: stay, choice: Choice::Outside })),
+            Route::Protected(anticheat) => (on_outside(&format!("the game uses {anticheat}")), None),
+            Route::Doubt(reason) => (on_outside(&lowercase_first(reason)), None),
+            Route::Unknown => (on_outside("it may have an anticheat"), Some(LimiterAction { label: "It has no anticheat\u{2026}", choice: Choice::Confirmed })),
+            Route::Chosen => (on_outside("you chose it"), Some(USE_ENGINE)),
+            Route::Unsupported => (on_outside("the engine can't follow this game"), Some(LimiterAction { label: "Try the engine again", ..USE_ENGINE })),
+            Route::Pending => (on_outside("open the game once to check it"), None),
         };
         Some(LimiterMenu { status, action })
     }
@@ -193,6 +245,10 @@ impl App {
         }
         self.relayout();
     }
+}
+
+fn is_engine_mode(mode: LimiterMode) -> bool {
+    matches!(mode, LimiterMode::FrontEdgeSync | LimiterMode::Async)
 }
 
 /// The reasons are sentences of their own, except for names such as Vanguard's.

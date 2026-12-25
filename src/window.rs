@@ -1,6 +1,6 @@
 //! The main window: receives the Windows messages and hands them to `App`.
 
-use crate::app::{App, MODES};
+use crate::app::App;
 use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
 use crate::frame::{WIDTH, frame_message, remove_title_bar};
@@ -205,10 +205,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             }
             // Windows ends the program at shutdown without destroying the window.
             WM_ENDSESSION if wparam != 0 => {
-                with_app(App::let_rtss_in_everywhere);
+                with_app(App::let_outside_in_everywhere);
             }
             WM_DESTROY => {
-                with_app(App::let_rtss_in_everywhere);
+                with_app(App::let_outside_in_everywhere);
                 PostQuitMessage(0);
             }
             _ => return DefWindowProcW(window, message, wparam, lparam),
@@ -367,7 +367,7 @@ fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
         let menu = CreatePopupMenu();
         for (i, name) in running.iter().enumerate() {
             // In a menu, a single & would underline the next letter.
-            AppendMenuW(menu, MF_STRING, i + 1, wide(&name.replace('&', "&&")).as_ptr());
+            AppendMenuW(menu, MF_STRING, i + 1, wide(&name.rsplit('\\').next().unwrap_or(name).replace('&', "&&")).as_ptr());
         }
         if running.is_empty() {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide("Games you start appear here").as_ptr());
@@ -388,11 +388,11 @@ fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
 /// The modes of the selected game and, if it has its own profile, its removal.
 fn open_mode_menu(window: HWND) {
     let limiter = with_app(|app| app.is_connected().then(|| app.limiter_menu())).flatten().flatten();
-    let Some(Some((current, is_removable))) = with_app(|app| app.is_connected().then(|| (app.selected_mode(), !app.selected_game().is_global()))) else { return };
+    let Some(Some((current, is_removable, modes))) = with_app(|app| app.is_connected().then(|| (app.selected_mode(), !app.selected_game().is_global(), app.modes()))) else { return };
     // SAFETY: the menu is destroyed at the end, and it copies the texts.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
-        for (i, (_, name, description)) in MODES.iter().enumerate() {
+        for (i, (_, name, description)) in modes.iter().enumerate() {
             let check = if *name == current { MF_CHECKED } else { 0 };
             AppendMenuW(menu, MF_STRING | check, i + 1, wide(&format!("{name}\t{description}")).as_ptr());
         }

@@ -3,15 +3,15 @@
 use crate::controls::Controls;
 use crate::frame::resize;
 use crate::icons::{Icons, load_logo};
-use crate::installation::Installation;
 use crate::layout::{self, Content, ICON, LOGO, Layout};
 use crate::live::{LiveGame, SharedMemory};
 use crate::paint::{Theme, invalidate};
-use crate::profiles::{GLOBAL, Profiles};
+use crate::profiles::GLOBAL;
 use crate::readings::Readings;
 use crate::routes::Routes;
 use crate::settings::{LimitSettings, LimiterMode, RememberedLimits};
 use crate::slider::SliderRange;
+use crate::store::{Outside, Store};
 use crate::tuning::AutoTuner;
 use crate::win::{Error, Result};
 use std::rc::Rc;
@@ -55,7 +55,6 @@ impl Game {
 pub enum NoticeAction {
     None,
     Dismiss,
-    DownloadRtss,
     UndoRemoval { game: String, backup: Vec<u8> },
 }
 
@@ -69,7 +68,6 @@ impl NoticeAction {
         match self {
             Self::None => "",
             Self::Dismiss => "Got it",
-            Self::DownloadRtss => "Download RTSS",
             Self::UndoRemoval { .. } => "Undo",
         }
     }
@@ -79,7 +77,7 @@ pub struct App {
     window: HWND,
     controls: Controls,
     theme: Rc<Theme>,
-    profiles: Option<Profiles>,
+    store: Option<Store>,
     memory: Option<SharedMemory>,
     tuner: AutoTuner,
     routes: Routes,
@@ -108,7 +106,7 @@ impl App {
             window,
             controls,
             theme,
-            profiles: None,
+            store: None,
             memory: None,
             tuner: AutoTuner::new(),
             routes: Routes::load(),
@@ -124,15 +122,10 @@ impl App {
     }
 
     pub fn connect(&mut self) {
-        let Some(installation) = Installation::find() else {
-            self.show_notice("Install RivaTuner Statistics Server, then reopen FrameTempo. It does the actual limiting.", NoticeAction::DownloadRtss);
-            return;
-        };
-        match Profiles::open(&installation) {
-            Ok(profiles) => self.profiles = Some(profiles),
+        match Store::open() {
+            Ok(store) => self.store = Some(store),
             Err(error) => return self.show_notice(&error.to_string(), NoticeAction::None),
         }
-        installation.start_if_closed();
         self.reload(GLOBAL);
         self.select(0);
         self.upgrade_outdated_profiles();
@@ -198,10 +191,14 @@ impl App {
     }
 
     fn read_games(&self) -> Result<Vec<Game>> {
-        let Some(profiles) = &self.profiles else { return Ok(Vec::new()) };
-        let mut names = profiles.list_games()?;
+        let Some(store) = &self.store else { return Ok(Vec::new()) };
+        let mut names = store.list_games()?;
         names.push(GLOBAL.to_owned());
-        names.into_iter().map(|name| Ok(Game { settings: profiles.read(&name)?, name, live: None })).collect()
+        let games = names.into_iter().map(|name| Ok(Game { settings: store.read(&name)?, name, live: None })).collect::<Result<Vec<Game>>>()?;
+        if store.rtss().is_some() {
+            crate::alone::mirror(games.iter().map(|game| (game.name.clone(), game.settings)));
+        }
+        Ok(games)
     }
 
     pub fn select(&mut self, index: usize) {
@@ -220,8 +217,13 @@ impl App {
         self.games.iter().position(|game| game.name.eq_ignore_ascii_case(name))
     }
 
-    /// The open games not on the list yet, fastest first.
+    /// The open games not on the list yet, fastest first. Paths, or just names when RTSS is the one that knows them.
     pub fn running_candidates(&self) -> Vec<String> {
+        if self.outside() != Outside::Rtss {
+            let mut paths = crate::programs::open_programs();
+            paths.retain(|path| self.find(path.rsplit('\\').next().unwrap_or_default()).is_none());
+            return paths;
+        }
         let mut games = self.live_games();
         games.retain(|game| game.fps >= SLOWEST_GAME_FPS && self.find(&game.executable).is_none());
         games.sort_by(|a, b| b.fps.total_cmp(&a.fps));
@@ -249,20 +251,20 @@ impl App {
     }
 
     fn create_profile(&mut self, name: &str) -> Result<()> {
-        let Some(profiles) = &self.profiles else { return Ok(()) };
-        let current = profiles.read(name)?.fps;
+        let Some(store) = &self.store else { return Ok(()) };
+        let current = store.read(name)?.fps;
         let fps = if current > 0.0 { current } else { self.last_limit_of(name) };
-        profiles.write(name, &LimitSettings { fps, mode: LimiterMode::FrontEdgeSync, latency_cut: 0, is_relieving_gpu: false })
+        store.write(name, &LimitSettings { fps, mode: LimiterMode::FrontEdgeSync, latency_cut: 0, is_relieving_gpu: false })
     }
 
     pub fn remove_selected(&mut self) {
-        let Some(profiles) = &self.profiles else { return };
+        let Some(store) = &self.store else { return };
         let game = self.selected_game();
         if game.is_global() {
             return;
         }
         let (name, title) = (game.name.clone(), game.title().to_owned());
-        match profiles.delete(&name) {
+        match store.delete(&name) {
             Ok(backup) => {
                 self.leave_engine(&name);
                 self.reload(GLOBAL);
@@ -283,15 +285,16 @@ impl App {
     fn apply(&mut self, settings: LimitSettings) {
         let game = &mut self.games[self.selected];
         if settings != game.settings {
-            let Some(profiles) = &self.profiles else { return };
-            if let Err(error) = profiles.write(&game.name, &settings) {
+            let Some(store) = &self.store else { return };
+            if let Err(error) = store.write(&game.name, &settings) {
                 self.show_settings();
                 return self.report(&error);
             }
             game.settings = settings;
             let name = game.name.clone();
-            self.set_engine_limit(&name, settings.fps);
+            self.set_engine_limit(&name, settings);
             self.decide_limiter(&name);
+            self.explain_delay(&name);
         }
         if settings.fps > 0.0 {
             self.remembered.remember(&self.games[self.selected].name, settings.fps);
@@ -309,6 +312,11 @@ impl App {
 
     fn show_mode(&self) {
         self.controls.label_mode(&self.mode_label());
+    }
+
+    /// Back edge and Reflex are ways RTSS has of limiting.
+    pub fn modes(&self) -> &'static [(LimiterMode, &'static str, &'static str)] {
+        if self.outside() == Outside::Rtss { &MODES } else { &MODES[..2] }
     }
 
     pub fn selected_mode(&self) -> &'static str {
@@ -378,17 +386,13 @@ impl App {
     pub fn act_on_notice(&mut self) {
         let Some(notice) = self.notice.take() else { return };
         match notice.action {
-            NoticeAction::DownloadRtss => {
-                crate::installation::open_page("https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/");
-                self.notice = Some(notice);
-            }
             NoticeAction::UndoRemoval { game, backup } => {
-                let restored = self.profiles.as_ref().map_or(Ok(()), |profiles| profiles.restore(&game, &backup));
+                let restored = self.store.as_ref().map_or(Ok(()), |store| store.restore(&game, &backup));
                 match restored {
                     Ok(()) => {
                         self.reload(&game);
-                        // The backup may come from when RTSS was kept out.
-                        self.keep_rtss_out(&game, false);
+                        // The backup may come from when the outside limiter was kept out.
+                        self.keep_outside_out(&game, false);
                         self.check_games();
                     }
                     Err(error) => self.report(&error),
