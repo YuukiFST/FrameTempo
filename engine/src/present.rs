@@ -3,7 +3,7 @@
 use crate::clock::{MS, now};
 use crate::gpu::Timeline;
 use crate::pacer::Pacer;
-use crate::{publish, wanted_period};
+use crate::{publish, vulkan, wanted_period};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static PACED: Mutex<Option<Paced>> = Mutex::new(None);
 /// Set when the engine failed inside this game: from then on it only passes calls along.
 static IS_BROKEN: AtomicBool = AtomicBool::new(false);
+/// Whether the limited swap chain is a Vulkan one, and whether it is the Direct3D one a Vulkan driver presents with.
+static IS_VULKAN: AtomicBool = AtomicBool::new(false);
+static IS_DRIVERS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -40,6 +43,8 @@ pub fn pace<T>(swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn 
     let Ok(mut paced) = PACED.try_lock() else { return original() };
     let period = wanted_period();
     if !guarded(|| before(&mut paced, swap_chain, follow, period)) {
+        // The limited one may be about to present on another thread.
+        drop(paced);
         return original();
     }
     let result = original();
@@ -50,6 +55,41 @@ pub fn pace<T>(swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn 
         true
     });
     result
+}
+
+/// Gives the pace of `old` to `new`, the swap chain that takes its place.
+pub fn rename(old: usize, new: usize) {
+    change_vulkan(|paced| {
+        if let Some(paced) = paced.as_mut().filter(|paced| paced.swap_chain == old) {
+            paced.swap_chain = new;
+        }
+    });
+}
+
+/// Releases everything of the limited swap chain if `is_gone` recognizes it.
+pub fn forget(is_gone: impl Fn(usize) -> bool) {
+    change_vulkan(|paced| drop(paced.take_if(|paced| is_gone(paced.swap_chain))));
+}
+
+/// Waits for a Present that is under way, which is only safe with Vulkan: a Direct3D one can be waiting for this very
+/// thread when Direct3D runs on top of Vulkan, as in DXVK.
+fn change_vulkan(change: impl FnOnce(&mut Option<Paced>)) {
+    if IS_VULKAN.load(Ordering::Acquire) {
+        guarded(|| {
+            change(&mut PACED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            true
+        });
+    }
+}
+
+/// Stops limiting the swap chain a Vulkan driver presents with, now that the Vulkan calls themselves are seen.
+pub fn dismiss_driver() {
+    if IS_DRIVERS.load(Ordering::Acquire)
+        && let Ok(mut paced) = PACED.try_lock()
+        && IS_DRIVERS.swap(false, Ordering::AcqRel)
+    {
+        *paced = None;
+    }
 }
 
 /// A failure of ours must not take the game with it.
@@ -65,8 +105,10 @@ fn before(paced: &mut Option<Paced>, swap_chain: usize, follow: impl FnOnce() ->
     /// How long the limited swap chain can go without a frame before another takes its place.
     const ABANDONED: i64 = 500 * MS;
     let time = now();
-    if paced.as_ref().is_none_or(|paced| time - paced.last_present > ABANDONED) {
+    if paced.as_ref().is_none_or(|paced| time - paced.last_present > ABANDONED.max(4 * period)) {
         let (api, timeline) = follow();
+        IS_VULKAN.store(api == Api::Vulkan, Ordering::Release);
+        IS_DRIVERS.store(api != Api::Vulkan && vulkan::is_driver_calling(), Ordering::Release);
         match paced {
             // After such a pause the address can belong to a new swap chain, on another device.
             Some(paced) if paced.swap_chain == swap_chain => {

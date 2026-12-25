@@ -10,6 +10,7 @@ mod pacer;
 mod present;
 mod reserve;
 mod shared;
+mod vulkan;
 
 use pacer::Report;
 use present::Api;
@@ -50,6 +51,7 @@ fn start() {
     shared.version.store(VERSION, Ordering::Relaxed);
     // From here on FrameTempo can write the limit.
     shared.magic.store(MAGIC, Ordering::Release);
+    vulkan::hook();
 }
 
 /// `None` when the game already has an engine, from another folder or version: two would limit the same frames.
