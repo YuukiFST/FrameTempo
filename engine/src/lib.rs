@@ -16,7 +16,7 @@ use shared::{INTERVALS, MAGIC, Shared, VERSION, mapping_name};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
-use windows::Win32::Foundation::{HINSTANCE, HMODULE, INVALID_HANDLE_VALUE};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HMODULE, INVALID_HANDLE_VALUE};
 use windows::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW};
 use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE};
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
@@ -34,7 +34,8 @@ extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut c_void) -> BO
             let mut pinned = HMODULE::default();
             let _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, PCWSTR(DllMain as *const () as *const u16), &mut pinned);
         }
-        std::thread::spawn(start);
+        // Unlike `thread::spawn`, a refusal from Windows does not panic, which here would end the game.
+        let _ = std::thread::Builder::new().spawn(start);
     }
     true.into()
 }
@@ -50,11 +51,16 @@ fn start() {
     shared.magic.store(MAGIC, Ordering::Release);
 }
 
+/// `None` when the game already has an engine, from another folder or version: two would limit the same frames.
 fn create_shared() -> Option<&'static Shared> {
     // SAFETY: the mapping has the size of `Shared`, starts zeroed, which is valid for its integers, and is never unmapped.
     unsafe {
         let name = HSTRING::from(mapping_name(GetCurrentProcessId()));
         let mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, size_of::<Shared>() as u32, &name).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(mapping);
+            return None;
+        }
         let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size_of::<Shared>());
         view.Value.cast::<Shared>().as_ref()
     }
