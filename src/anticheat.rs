@@ -2,6 +2,7 @@
 //! "protected" only costs some latency, so whatever can't be read counts as a doubt.
 
 mod files;
+mod process;
 mod signatures;
 mod steam;
 
@@ -18,9 +19,18 @@ pub enum Verdict {
 }
 
 /// Reads the whole folder of the game, so call it outside the window's thread and right before entering the game.
+/// Without `process_id` the answer only covers the files and the services.
 pub fn inspect(executable_path: &str, process_id: Option<u32>) -> Verdict {
-    let _ = process_id;
-    inspect_files(executable_path)
+    // From the least to the most intrusive: the process is only opened when nothing else spoke against the game.
+    let verdict = inspect_files(executable_path);
+    if verdict != Verdict::Clean {
+        return verdict;
+    }
+    let verdict = process::inspect_services();
+    if verdict != Verdict::Clean {
+        return verdict;
+    }
+    process_id.map_or(Verdict::Clean, |process_id| process::inspect(process_id, executable_path))
 }
 
 fn inspect_files(executable_path: &str) -> Verdict {
