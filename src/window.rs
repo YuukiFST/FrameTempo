@@ -1,4 +1,4 @@
-//! A janela principal: recebe as mensagens do Windows e as entrega ao `App`.
+//! The main window: receives the Windows messages and hands them to `App`.
 
 use crate::app::{App, MODES};
 use crate::buttons::{ButtonState, draw_button};
@@ -29,19 +29,19 @@ const TUNE_TIMER: usize = 2;
 const LIVE_MS: u32 = 200;
 const SAMPLING_MS: u32 = 15;
 const WAITING_MS: u32 = 1000;
-/// Itens de menu, longe dos números dos jogos e dos modos.
+/// Menu items, far from the numbers of the games and modes.
 const CHOOSE_FILE: usize = 10_000;
 const REMOVE: usize = 10_001;
-/// A janela nasce com esta altura e logo se ajusta ao conteúdo.
+/// The window is created with this height and soon fits the content.
 const FIRST_HEIGHT: f32 = 240.0;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-    /// Fora do `App` porque o Windows pede a pintura de botões no meio de uma ação dele.
+    /// Outside `App` because Windows asks for buttons to be painted in the middle of one of its actions.
     static THEME: RefCell<Rc<Theme>> = RefCell::new(Rc::new(Theme::new(1.0)));
 }
 
-/// `None` quando o `App` já está em uso: é uma notificação causada por ele mesmo, que não é ação do usuário.
+/// `None` when `App` is already in use: it is a notification it caused itself, not a user action.
 fn with_app<T>(action: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with(|app| app.try_borrow_mut().ok()?.as_mut().map(action))
 }
@@ -51,8 +51,8 @@ fn theme() -> Rc<Theme> {
 }
 
 pub fn run() {
-    // Uma segunda cópia ajustaria os mesmos jogos.
-    // SAFETY: os textos terminam em zero; as janelas são só consultadas ou trazidas para a frente.
+    // A second copy would tune the same games.
+    // SAFETY: the texts end in zero; the windows are only queried or brought to the front.
     unsafe {
         let open = FindWindowW(wide(CLASS).as_ptr(), null());
         if !open.is_null() {
@@ -64,7 +64,7 @@ pub fn run() {
     start_gdi_plus();
     use_dark_menus();
     let window = create_window();
-    // SAFETY: laço de mensagens padrão; `message` vive durante ele.
+    // SAFETY: standard message loop; `message` lives throughout it.
     unsafe {
         let mut message: MSG = std::mem::zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
@@ -77,7 +77,7 @@ pub fn run() {
 }
 
 fn create_window() -> HWND {
-    // SAFETY: `procedure` tem a assinatura pedida, e todos os textos terminam em zero.
+    // SAFETY: `procedure` has the required signature, and all the texts end in zero.
     unsafe {
         let scale = GetDpiForSystem() as f32 / 96.0;
         let instance = GetModuleHandleW(null());
@@ -111,10 +111,10 @@ fn create_window() -> HWND {
         app.relayout();
         APP.set(Some(app));
 
-        // Quem abre o programa pode pedir a janela minimizada.
+        // Whoever opens the program can ask for a minimized window.
         ShowWindow(window, SW_SHOWDEFAULT);
         with_app(|app| app.focus_selected());
-        // O anel de foco só aparece quando o teclado entra em uso; o Windows o liga sozinho.
+        // The focus ring only appears once the keyboard is used; Windows turns it on by itself.
         let hide_focus = UIS_SET | (UISF_HIDEFOCUS | UISF_HIDEACCEL) << 16;
         send(window, WM_CHANGEUISTATE, hide_focus as WPARAM, 0);
         SetTimer(window, LIVE_TIMER, WAITING_MS, None);
@@ -124,7 +124,7 @@ fn create_window() -> HWND {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // SAFETY: os ponteiros em `lparam` são os que o Windows documenta para cada mensagem, válidos durante ela.
+    // SAFETY: the pointers in `lparam` are the ones Windows documents for each message, valid while it is handled.
     unsafe {
         if let Some(result) = frame_message(window, message, wparam, lparam, theme().scale) {
             return result;
@@ -181,7 +181,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                     SetTimer(window, TUNE_TIMER, if is_sampling { SAMPLING_MS } else { WAITING_MS }, None);
                 }
             }
-            // O ajuste automático continua com a janela minimizada; só os números param.
+            // Automatic tuning goes on with the window minimized; only the numbers stop.
             WM_SIZE if wparam as u32 == SIZE_MINIMIZED => {
                 KillTimer(window, LIVE_TIMER);
             }
@@ -216,8 +216,8 @@ fn command(window: HWND, id: u32, code: u32) {
     match (id, code) {
         (FIRST_NUMBER.., EN_SETFOCUS) => {
             with_app(|app| app.select((id - FIRST_NUMBER) as usize));
-            // O clique que deu o foco ainda vai pôr o cursor no lugar dele; a seleção precisa vir depois.
-            // SAFETY: a mensagem não leva ponteiros.
+            // The click that gave focus will still put the caret in its place; the selection has to come after it.
+            // SAFETY: the message carries no pointers.
             unsafe { PostMessageW(GetDlgItem(window, id as i32), EM_SETSEL, 0, -1) };
         }
         (FIRST_NUMBER.., EN_KILLFOCUS) => {
@@ -238,14 +238,14 @@ fn command(window: HWND, id: u32, code: u32) {
     }
 }
 
-/// O que o Windows manda quando se aperta Enter fora de um botão padrão.
+/// What Windows sends when Enter is pressed outside a default button.
 const ENTER: u32 = IDOK as u32;
 
 fn press_enter() {
-    // SAFETY: só consulta o controle com foco nesta thread.
+    // SAFETY: only queries the focused control on this thread.
     let focused = unsafe { GetFocus() };
     match unsafe { GetDlgCtrlID(focused) } as u32 {
-        // Sair do número o grava.
+        // Leaving the number writes it.
         FIRST_NUMBER.. => {
             with_app(|app| app.focus_selected());
             with_app(|app| app.commit_number(app.selected_index()));
@@ -257,10 +257,10 @@ fn press_enter() {
     }
 }
 
-// ---------- pintura ----------
+// ---------- painting ----------
 
 fn paint_window(window: HWND) {
-    // SAFETY: BeginPaint e EndPaint em par, com a mesma estrutura.
+    // SAFETY: BeginPaint and EndPaint are paired, with the same structure.
     unsafe {
         let mut paint: PAINTSTRUCT = std::mem::zeroed();
         let dc = BeginPaint(window, &mut paint);
@@ -296,7 +296,7 @@ fn paint_slider(draw: &NMCUSTOMDRAW) -> LRESULT {
     }
     let slider = draw.hdr.hwndFrom;
     let mut area = RECT::default();
-    // SAFETY: a área vive até o fim da chamada, e o foco é só consultado.
+    // SAFETY: the area lives until the call ends, and the focus is only queried.
     let shows_focus = unsafe {
         GetClientRect(slider, &mut area);
         GetFocus() == slider && shows_focus_rings(slider)
@@ -316,7 +316,7 @@ fn number_background(dc: HDC, number: HWND) -> LRESULT {
         static BACKGROUND: HBRUSH = permanent_brush(CANVAS);
     }
     let ink = if text_of(number) == OFF { MUTED } else { FOREGROUND };
-    // SAFETY: `dc` é o do controle, válido durante a mensagem.
+    // SAFETY: `dc` is the control's, valid while the message is handled.
     unsafe {
         SetTextColor(dc, ink.gdi());
         SetBkColor(dc, CANVAS.gdi());
@@ -329,12 +329,12 @@ fn to_dips(area: &RECT, scale: f32) -> Rect {
     Rect::new(dip(area.left), dip(area.top), dip(area.right - area.left), dip(area.bottom - area.top))
 }
 
-// ---------- escolhas do usuário ----------
+// ---------- user choices ----------
 
 fn ask_for_file(window: HWND) -> Option<String> {
     let mut path = [0u16; 1024];
     let (title, filter) = (wide("Choose the game executable"), wide("Games (*.exe)\0*.exe\0"));
-    // SAFETY: todos os textos vivem até o fim da chamada, e `nMaxFile` é o tamanho de `path`.
+    // SAFETY: all the texts live until the call ends, and `nMaxFile` is the size of `path`.
     let has_chosen = unsafe {
         let mut dialog = OPENFILENAMEW {
             lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -351,13 +351,13 @@ fn ask_for_file(window: HWND) -> Option<String> {
     has_chosen.then(|| from_wide(&path))
 }
 
-/// Oferece os jogos já abertos e, para os outros, a escolha do executável.
+/// Offers the games already open and, for the others, a file picker for the executable.
 fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
-    // SAFETY: o menu é destruído no fim, e os textos são copiados por ele.
+    // SAFETY: the menu is destroyed at the end, and it copies the texts.
     unsafe {
         let menu = CreatePopupMenu();
         for (i, name) in running.iter().enumerate() {
-            // Num menu, um & sozinho sublinharia a letra seguinte.
+            // In a menu, a single & would underline the next letter.
             AppendMenuW(menu, MF_STRING, i + 1, wide(&name.replace('&', "&&")).as_ptr());
         }
         if running.is_empty() {
@@ -376,10 +376,10 @@ fn ask_for_game(window: HWND, running: &[String]) -> Option<String> {
     }
 }
 
-/// Os modos do jogo selecionado e, se ele tem perfil próprio, a remoção.
+/// The modes of the selected game and, if it has its own profile, its removal.
 fn open_mode_menu(window: HWND) {
     let Some(Some((current, is_removable))) = with_app(|app| app.is_connected().then(|| (app.selected_mode(), !app.selected_game().is_global()))) else { return };
-    // SAFETY: o menu é destruído no fim, e os textos são copiados por ele.
+    // SAFETY: the menu is destroyed at the end, and it copies the texts.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         for (i, (_, name, description)) in MODES.iter().enumerate() {
@@ -407,12 +407,12 @@ fn open_mode_menu(window: HWND) {
     }
 }
 
-/// Menus escuros não têm API documentada; o próprio Explorer usa esta função do uxtheme, exportada só por número.
-/// Se um Windows futuro a remover, o menu fica claro.
+/// Dark menus have no documented API; Explorer itself uses this uxtheme function, exported only by number.
+/// If a future Windows removes it, the menu turns light.
 fn use_dark_menus() {
     const SET_PREFERRED_APP_MODE: usize = 135;
     const FORCE_DARK: i32 = 2;
-    // SAFETY: o ordinal existe com esta assinatura desde o Windows 10 1903.
+    // SAFETY: the ordinal has existed with this signature since Windows 10 1903.
     unsafe {
         let library = LoadLibraryW(wide("uxtheme.dll").as_ptr());
         if let Some(function) = GetProcAddress(library, SET_PREFERRED_APP_MODE as *const u8) {
@@ -423,7 +423,7 @@ fn use_dark_menus() {
 }
 
 fn refresh_rate() -> f64 {
-    // SAFETY: a estrutura leva o próprio tamanho, como a API pede.
+    // SAFETY: the structure carries its own size, as the API requires.
     unsafe {
         let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..std::mem::zeroed() };
         let is_known = EnumDisplaySettingsW(null(), ENUM_CURRENT_SETTINGS, &mut mode) != 0 && mode.dmDisplayFrequency > 1;

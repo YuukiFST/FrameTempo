@@ -1,5 +1,5 @@
-// Instante em que cada quadro sai do jogo para o Windows, lido por ETW (o mesmo evento que o PresentMon usa).
-// Visto de dentro do jogo, o Present inclui a espera do limitador, então só este evento mostra o ritmo real.
+// The instant each frame leaves the game for Windows, read through ETW (the same event PresentMon uses).
+// Seen from inside the game, Present includes the limiter's wait, so only this event shows the real pace.
 #pragma once
 #define INITGUID
 #include <windows.h>

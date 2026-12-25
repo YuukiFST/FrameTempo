@@ -1,4 +1,4 @@
-//! O que um jogo aberto está fazendo agora, pronto para a tela.
+//! What an open game is doing right now, ready for the screen.
 
 use crate::live::LiveGame;
 use crate::settings::LimitSettings;
@@ -7,13 +7,13 @@ use crate::settings::LimitSettings;
 pub struct Readings {
     /// "144 FPS   3.2 ms latency"
     pub numbers: String,
-    /// Os FPS dos quadros mais lentos de há pouco, sem repetição: num jogo estável é um só, e a linha não se redesenha.
+    /// The FPS of the slowest recent frames, without repeats: a steady game has just one, and the row is not redrawn.
     pub recent_fps: Vec<u32>,
 }
 
 impl Readings {
     pub fn new(settings: &LimitSettings, live: &LiveGame) -> Self {
-        // Do input até a entrega: no Precise é o tempo reservado ao quadro; nos outros, o próprio trabalho do jogo.
+        // From input to delivery: in Precise it is the time set aside for the frame; in the others, the game's own work.
         let latency = if settings.is_precise() { Some(settings.target_ms() * (1.0 - f64::from(settings.latency_cut) / 100.0)) } else { live.work_ms };
         let mut recent_fps: Vec<u32> = live.slowest_ms.iter().map(|ms| (1000.0 / ms).round() as u32).collect();
         recent_fps.sort_unstable();

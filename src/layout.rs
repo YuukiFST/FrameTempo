@@ -1,4 +1,4 @@
-//! Onde fica cada parte da janela, em DIPs: uma linha por jogo, o aviso quando há um, e o rodapé. A altura segue o conteúdo.
+//! Where each part of the window goes, in DIPs: one row per game, the notice when there is one, and the footer. The height follows the content.
 
 use crate::frame::{CAPTION_HEIGHT, WIDTH};
 use crate::paint::{Font, Rect, Theme};
@@ -7,7 +7,7 @@ const EDGE: f32 = 10.0;
 const GAP: f32 = 8.0;
 pub const PILL: (f32, f32) = (292.0, 44.0);
 const ROW_PITCH: f32 = PILL.1 + 6.0;
-/// Com mais jogos que isto, a lista rola.
+/// With more games than this, the list scrolls.
 pub const VISIBLE_ROWS: usize = 9;
 const FOOTER: f32 = 40.0;
 const FOOTER_BUTTON: f32 = 28.0;
@@ -17,14 +17,14 @@ pub const LOGO: f32 = 18.0;
 
 pub struct Notice<'a> {
     pub text: &'a str,
-    /// Vazio quando o aviso não tem botão.
+    /// Empty when the notice has no button.
     pub action: &'a str,
 }
 
-/// O que muda o arranjo.
+/// What changes the layout.
 pub struct Content<'a> {
     pub row_count: usize,
-    /// A primeira linha à vista.
+    /// The first visible row.
     pub first_row: usize,
     pub mode: &'a str,
     pub notice: Option<Notice<'a>>,
@@ -40,9 +40,9 @@ pub struct Row {
 pub struct Layout {
     pub height: f32,
     pub logo: Rect,
-    /// O texto da barra de título.
+    /// The title bar text.
     pub caption: Rect,
-    /// Uma por jogo; `None` nas que a rolagem esconde.
+    /// One per game; `None` for those scrolled out of view.
     pub rows: Vec<Option<Row>>,
     pub add: Rect,
     pub mode: Rect,
@@ -81,7 +81,7 @@ impl Layout {
             bottom = notice.bottom() + EDGE - 4.0;
         }
 
-        // Sem o RTSS não há jogos, e o rodapé não teria o que fazer.
+        // Without RTSS there are no games, and the footer would have nothing to do.
         let footer = if content.row_count > 0 { FOOTER } else { 4.0 };
         let button = |text: &str| Rect::new(EDGE - 4.0, bottom + (FOOTER - FOOTER_BUTTON) / 2.0 - 1.0, theme.text_width(text, Font::Small).ceil() + 34.0, FOOTER_BUTTON);
         let add = button(crate::controls::ADD_LABEL);

@@ -1,6 +1,6 @@
-//! FrameTempo: limita o FPS de cada jogo pelo RTSS e mantém a latência baixa sozinho.
+//! FrameTempo: limits each game's FPS through RTSS and keeps latency low on its own.
 #![windows_subsystem = "windows"]
-#![allow(non_snake_case)] // O nome do executável.
+#![allow(non_snake_case)] // The executable's name.
 
 mod app;
 mod buttons;
@@ -25,10 +25,10 @@ use win::wide;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 
 fn main() {
-    // Sem console, uma falha inesperada fecharia o programa em silêncio.
+    // Without a console, an unexpected failure would close the program silently.
     std::panic::set_hook(Box::new(|failure| {
         let text = wide(&format!("FrameTempo stopped working.\n\n{failure}"));
-        // SAFETY: os textos terminam em zero e vivem até a janela fechar.
+        // SAFETY: the texts end in zero and live until the window closes.
         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("FrameTempo").as_ptr(), MB_ICONERROR) };
     }));
     window::run();

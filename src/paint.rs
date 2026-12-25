@@ -1,5 +1,5 @@
-//! Desenho da interface: texto pelo GDI e formas suavizadas pelo GDI+, sem carregar o driver de vídeo.
-//! As medidas são em DIPs (1/96 de polegada); a escala da tela entra só aqui.
+//! Draws the interface: text through GDI and smooth shapes through GDI+, without loading the graphics driver.
+//! Measurements are in DIPs (1/96 of an inch); the screen scale only comes in here.
 
 use crate::win::{from_wide, wide};
 use std::ptr::{null, null_mut};
@@ -12,26 +12,26 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 pub struct Color(u32);
 
 pub const CANVAS: Color = Color(0x0A0B0D);
-/// A faixa de um jogo.
+/// A game's row.
 pub const ROW: Color = Color(0x121417);
 pub const CONTROL: Color = Color(0x17191D);
 pub const HOVER: Color = Color(0x1F2226);
-/// O fundo de um jogo sem ícone e dos botões de um aviso.
+/// The background of a game without an icon and of the buttons in a notice.
 pub const TILE: Color = Color(0x282B31);
 pub const EDGE: Color = Color(0x1B1D21);
 pub const EDGE_SELECTED: Color = Color(0x34373D);
 pub const FOREGROUND: Color = Color(0xE9EBEE);
 pub const MUTED: Color = Color(0x878C94);
-/// A linha do limite e o foco do teclado.
+/// The limit line and the keyboard focus.
 pub const LIGHT: Color = Color(0xDCEBFF);
 pub const GLOW: Color = Color(0x9FC6FF);
-/// A cor de uma faixa cujo jogo não tem ícone.
+/// The color of a row whose game has no icon.
 pub const NEUTRAL_TINT: Color = Color(0x5C708C);
 pub const DANGER: Color = Color(0xFF8A7A);
-/// O vermelho que o Windows usa no botão de fechar.
+/// The red Windows uses on the close button.
 pub const CLOSE_HOVER: Color = Color(0xC42B1C);
 
-/// Um ícone e a cor que mais o marca.
+/// An icon and the color that marks it most.
 #[derive(Clone, Copy)]
 pub struct GameIcon {
     pub handle: HICON,
@@ -99,7 +99,7 @@ pub enum Font {
     Small,
     Body,
     BodyStrong,
-    /// O limite de um jogo.
+    /// A game's limit.
     Number,
     Icon,
     FrameIcon,
@@ -111,7 +111,7 @@ pub enum Align {
     Center,
 }
 
-/// O que muda com a escala da tela.
+/// What changes with the screen scale.
 pub struct Theme {
     pub scale: f32,
     fonts: [HFONT; 6],
@@ -120,20 +120,20 @@ pub struct Theme {
 impl Theme {
     pub fn new(scale: f32) -> Self {
         let font = |name: &str, size: f32, weight: u32, quality: FONT_QUALITY| {
-            // SAFETY: o nome da fonte termina em zero; a fonte é liberada no Drop.
+            // SAFETY: the font name ends in zero; the font is freed in Drop.
             unsafe {
                 CreateFontW(-(size * scale).round() as i32, 0, 0, 0, weight as i32, 0, 0, 0, u32::from(DEFAULT_CHARSET), u32::from(OUT_DEFAULT_PRECIS),
                     u32::from(CLIP_DEFAULT_PRECIS), u32::from(quality), u32::from(DEFAULT_PITCH), wide(name).as_ptr())
             }
         };
-        // Só o Windows 11 tem as versões desenhadas para cada tamanho.
+        // Only Windows 11 has the versions drawn for each size.
         let [text, display] = ["Segoe UI Variable Text", "Segoe UI Variable Display"].map(|name| if is_installed(name) { name } else { "Segoe UI" });
         Self { scale, fonts: [
                 font(text, 12.0, FW_NORMAL, CLEARTYPE_QUALITY),
                 font(text, 13.0, FW_NORMAL, CLEARTYPE_QUALITY),
                 font(text, 13.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
                 font(display, 17.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                // Traços finos ganhariam bordas coloridas com o ClearType.
+                // Thin strokes would get colored edges with ClearType.
                 font("Segoe MDL2 Assets", 16.0, FW_NORMAL, ANTIALIASED_QUALITY),
                 font("Segoe MDL2 Assets", 10.0, FW_NORMAL, ANTIALIASED_QUALITY),
             ] }
@@ -158,7 +158,7 @@ impl Theme {
     pub fn paragraph_height(&self, text: &str, width: f32, font: Font) -> f32 {
         let text: Vec<u16> = text.encode_utf16().collect();
         let mut area = RECT { right: self.pixels(width), ..RECT::default() };
-        // SAFETY: o contexto da tela é devolvido no fim, com a fonte original de volta.
+        // SAFETY: the screen context is released at the end, with the original font back.
         unsafe {
             let dc = GetDC(null_mut());
             let previous = SelectObject(dc, self.font(font));
@@ -172,7 +172,7 @@ impl Theme {
     fn text_size(&self, text: &str, font: Font) -> (f32, f32) {
         let text: Vec<u16> = text.encode_utf16().collect();
         let mut size = SIZE { cx: 0, cy: 0 };
-        // SAFETY: o contexto da tela é devolvido no fim, com a fonte original de volta.
+        // SAFETY: the screen context is released at the end, with the original font back.
         unsafe {
             let dc = GetDC(null_mut());
             let previous = SelectObject(dc, self.font(font));
@@ -187,15 +187,15 @@ impl Theme {
 impl Drop for Theme {
     fn drop(&mut self) {
         for font in self.fonts {
-            // SAFETY: as fontes são deste tema, e nenhum contexto fica com elas selecionadas.
+            // SAFETY: the fonts belong to this theme, and no context still has them selected.
             unsafe { DeleteObject(font) };
         }
     }
 }
 
-/// O GDI troca em silêncio uma fonte que falta por outra qualquer.
+/// GDI silently swaps a missing font for some other one.
 fn is_installed(font: &str) -> bool {
-    // SAFETY: a fonte de teste é liberada depois de sair do contexto, que é devolvido no fim.
+    // SAFETY: the test font is freed after leaving the context, which is released at the end.
     unsafe {
         let dc = GetDC(null_mut());
         let probe = CreateFontW(0, 0, 0, 0, 0, 0, 0, 0, u32::from(DEFAULT_CHARSET), 0, 0, 0, 0, wide(font).as_ptr());
@@ -212,7 +212,7 @@ fn is_installed(font: &str) -> bool {
 pub fn start_gdi_plus() {
     let input = GdiplusStartupInput { GdiplusVersion: 1, DebugEventCallback: 0, SuppressBackgroundThread: 0, SuppressExternalCodecs: 0 };
     let mut token = 0;
-    // SAFETY: a biblioteca fica ativa até o fim do processo.
+    // SAFETY: the library stays active until the process ends.
     unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
 }
 
@@ -220,17 +220,17 @@ pub struct Painter<'a> {
     pub theme: &'a Theme,
     dc: HDC,
     graphics: *mut GpGraphics,
-    /// Canto da região pintada, em pixels.
+    /// Corner of the painted region, in pixels.
     origin: (i32, i32),
 }
 
-/// Desenha `area` (em pixels de `dc`) numa imagem e a copia de uma vez, para não piscar.
+/// Draws `area` (in pixels of `dc`) into an image and copies it at once, to avoid flicker.
 pub fn buffered(dc: HDC, area: RECT, theme: &Theme, draw: impl FnOnce(&Painter)) {
     let (width, height) = (area.right - area.left, area.bottom - area.top);
     if width <= 0 || height <= 0 {
         return;
     }
-    // SAFETY: tudo que é criado aqui é liberado aqui, na ordem inversa, com o bitmap original selecionado de volta.
+    // SAFETY: everything created here is freed here, in reverse order, with the original bitmap selected back.
     unsafe {
         let memory = CreateCompatibleDC(dc);
         let bitmap = CreateCompatibleBitmap(dc, width, height);
@@ -249,8 +249,8 @@ pub fn buffered(dc: HDC, area: RECT, theme: &Theme, draw: impl FnOnce(&Painter))
     }
 }
 
-// SAFETY (todos os blocos abaixo): `dc` e `graphics` vivem durante a chamada de `draw`, e cada pincel, caneta e
-// caminho é liberado no mesmo bloco que o cria.
+// SAFETY (every block below): `dc` and `graphics` live during the call to `draw`, and each brush, pen and
+// path is freed in the same block that creates it.
 impl Painter<'_> {
     pub fn fill(&self, area: Rect, color: Color) {
         let area = self.pixels(area);
@@ -274,10 +274,10 @@ impl Painter<'_> {
         });
     }
 
-    /// Preenche `area` com cores que mudam da esquerda para a direita. As posições vão de 0 a 1, em ordem.
+    /// Fills `area` with colors that change from left to right. Positions go from 0 to 1, in order.
     pub fn gradient(&self, area: Rect, radius: f32, stops: &[(f32, Translucent)]) {
         let ((x, y), scale) = (self.point(area.x, area.y), self.theme.scale);
-        // Sem a folga de um pixel, o pincel recomeça na borda e deixa um risco da cor do outro lado.
+        // Without one pixel of slack, the brush restarts at the edge and leaves a streak of the other side's color.
         let span = RectF { X: x - 1.0, Y: y, Width: area.w * scale + 2.0, Height: area.h * scale };
         let (positions, colors): (Vec<f32>, Vec<u32>) = stops.iter().map(|(position, color)| (*position, color.0)).unzip();
         self.with_round_path(area, radius, |path| unsafe {
@@ -316,7 +316,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Uma linha, centrada na altura de `area` e cortada com reticências se não couber.
+    /// One line, centered in the height of `area` and cut with an ellipsis if it does not fit.
     pub fn text(&self, text: &str, area: Rect, font: Font, color: Color, align: Align) {
         let align = match align {
             Align::Left => DT_LEFT,
@@ -325,7 +325,7 @@ impl Painter<'_> {
         self.draw_text(text, self.pixels(area), font, color, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
 
-    /// Texto com quebra de linha.
+    /// Text with line wrapping.
     pub fn paragraph(&self, text: &str, area: Rect, font: Font, color: Color) {
         self.draw_text(text, self.pixels(area), font, color, DT_WORDBREAK);
     }
@@ -333,7 +333,7 @@ impl Painter<'_> {
     fn draw_text(&self, text: &str, mut area: RECT, font: Font, color: Color, format: u32) {
         let text: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            // O GDI+ acumula operações, e o texto do GDI precisa sair por cima delas.
+            // GDI+ batches operations, and the GDI text has to come out on top of them.
             GdipFlush(self.graphics, FlushIntentionFlush);
             let previous = SelectObject(self.dc, self.theme.font(font));
             SetTextColor(self.dc, color.gdi());
@@ -381,13 +381,13 @@ impl Painter<'_> {
     }
 }
 
-/// Pincel que vive até o fim do processo, para o fundo dos controles do Windows.
+/// A brush that lives until the process ends, for the background of the Windows controls.
 pub fn permanent_brush(color: Color) -> HBRUSH {
-    // SAFETY: não recebe ponteiros.
+    // SAFETY: takes no pointers.
     unsafe { CreateSolidBrush(color.gdi()) }
 }
 
 pub fn invalidate(window: windows_sys::Win32::Foundation::HWND, area: Option<RECT>) {
-    // SAFETY: a área vive até o fim da chamada; nula pede a janela inteira.
+    // SAFETY: the area lives until the call ends; null asks for the whole window.
     unsafe { InvalidateRect(window, area.as_ref().map_or(null(), |a| a), 0) };
 }

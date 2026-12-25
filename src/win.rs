@@ -1,11 +1,11 @@
-//! Conversões de texto e erros do Windows usadas em todo o programa.
+//! Text conversions and Windows errors used across the program.
 
 use std::fmt;
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToMultiByte};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 
-/// Uma falha que o usuário precisa ver, já com a frase em inglês da interface.
+/// A failure the user needs to see, already worded for the interface.
 #[derive(Debug)]
 pub struct Error(pub String);
 
@@ -32,11 +32,11 @@ pub fn from_wide(text: &[u16]) -> String {
     String::from_utf16_lossy(&text[..end])
 }
 
-/// O RTSS usa a página de código do sistema na API e na memória compartilhada.
+/// RTSS uses the system code page in its API and shared memory.
 pub fn to_ansi(text: &str) -> Result<Vec<u8>> {
     let source = wide(text);
     let mut out = vec![0u8; source.len() * 4];
-    // SAFETY: as duas regiões pertencem a vetores vivos e os tamanhos são os deles.
+    // SAFETY: both regions belong to live vectors and the sizes are their own.
     let written = unsafe {
         WideCharToMultiByte(CP_ACP, 0, source.as_ptr(), source.len() as i32, out.as_mut_ptr(), out.len() as i32, std::ptr::null(), std::ptr::null_mut())
     };
@@ -53,13 +53,13 @@ pub fn from_ansi(text: &[u8]) -> String {
         return String::new();
     }
     let mut out = vec![0u16; end];
-    // SAFETY: a página ANSI nunca gera mais unidades UTF-16 do que bytes lidos.
+    // SAFETY: the ANSI code page never produces more UTF-16 units than bytes read.
     let written = unsafe { MultiByteToWideChar(CP_ACP, 0, text.as_ptr(), end as i32, out.as_mut_ptr(), out.len() as i32) };
     String::from_utf16_lossy(&out[..written as usize])
 }
 
 pub fn is_process_running(executable: &str) -> bool {
-    // SAFETY: a estrutura leva o próprio tamanho, como a API pede, e o retrato é fechado no fim.
+    // SAFETY: the structure carries its own size, as the API requires, and the snapshot is closed at the end.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {

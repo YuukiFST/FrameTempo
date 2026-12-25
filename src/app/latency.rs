@@ -1,10 +1,10 @@
-//! Grava o que o ajuste automático de latência decide.
+//! Writes what the automatic latency tuning decides.
 
 use super::App;
 use crate::settings::LimitSettings;
 
 impl App {
-    /// Uma leitura do ajuste automático. Devolve se há um jogo em medição, que pede leituras frequentes.
+    /// One reading of the automatic tuning. Returns whether a game is being measured, which needs frequent readings.
     pub fn tune(&mut self) -> bool {
         let Some(memory) = &self.memory else { return false };
         let games = &self.games;
@@ -24,7 +24,7 @@ impl App {
         }
     }
 
-    /// Os perfis da versão 1.0 recebem as esperas de hoje, e o corte volta a ser aprendido.
+    /// Version 1.0 profiles get today's waits, and the cut is learned again.
     pub(super) fn upgrade_outdated_profiles(&mut self) {
         let Some(profiles) = &self.profiles else { return };
         let mut failure = None;

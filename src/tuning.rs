@@ -1,4 +1,4 @@
-//! Reduz a latência do jogo em primeiro plano, sem ação do usuário e sem arriscar o ritmo dele.
+//! Lowers the latency of the foreground game, with no user action and without risking its pace.
 
 use crate::live::{SharedMemory, WorkProbe};
 use crate::settings::{LimitSettings, MAXIMUM_LATENCY_CUT};
@@ -6,47 +6,47 @@ use std::collections::HashMap;
 use std::time::Instant;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-/// Tempo de jogo medido antes de escolher: poucos segundos podem ser só o menu, bem mais leve que a partida.
+/// Play time measured before choosing: a few seconds may be just the menu, much lighter than the match.
 const LEARNING_SECONDS: f64 = 30.0;
-/// Num jogo muito lento as amostras demoram, e procurá-las para sempre gastaria CPU dele.
+/// In a very slow game samples take long to arrive, and looking for them forever would take CPU from it.
 const GIVE_UP_SECONDS: f64 = 2.0 * LEARNING_SECONDS;
 const MINIMUM_SAMPLES: usize = 600;
 const DECISION_SECONDS: f64 = 0.5;
-/// O trabalho dos quadros mais pesados, com margem para a cena piorar. Com 0.99, um jogo com um pico em cada 200 quadros
-/// passava a atrasar um quadro por segundo; assim ele fica tão pontual quanto sem corte.
+/// The work of the heaviest frames, with room for the scene to get worse. With 0.99, a game with one spike every 200 frames
+/// started delivering one late frame per second; this way it stays as punctual as without a cut.
 const PERCENTILE: f64 = 0.998;
 const MARGIN: f64 = 1.05;
 const SAFETY_MS: f64 = 0.1;
 const SMALLEST_USEFUL_CUT: i32 = 4;
-/// Um jogo que já atrasa isto não tem folga para ceder.
+/// A game already this late has no slack to give.
 const STEADY_LATE_SHARE: f64 = 0.02;
 const HARMFUL_LATE_SHARE: f64 = 0.04;
 const LATE_RATIO: f64 = 1.15;
-/// Depois de uma troca, os quadros da memória do RTSS ainda são os de antes dela.
+/// After a change, the frames in the RTSS memory are still the ones from before it.
 const SETTLING_SECONDS: f64 = 5.0;
 const JUDGED_SECONDS: f64 = 3.0;
-/// A segunda cobre o caso comum de a primeira ter medido só o menu.
+/// The second covers the common case of the first having measured only the menu.
 const MAXIMUM_CHOICES: u32 = 2;
 
-/// Fora das placas NVIDIA o RTSS não informa o trabalho do jogo, então os cortes são experimentados do menor ao maior,
-/// até um atrasar quadros.
+/// Outside NVIDIA cards RTSS does not report the game's work, so cuts are tried from smallest to largest,
+/// until one makes frames late.
 const TRIAL_CUTS: [i32; 5] = [30, 50, 62, 72, 80];
 const TRIAL_SECONDS: f64 = SETTLING_SECONDS + 8.0;
-/// Mais exigente que o normal: aqui qualquer atraso já é resposta.
+/// Stricter than usual: here any delay is already an answer.
 const TRIAL_LATE_RATIO: f64 = 1.05;
 const TRIAL_LATE_SHARE: f64 = 0.003;
-/// Com tanto atraso, a experiência nem precisa terminar.
+/// With this many late frames, the trial does not even need to finish.
 const FAILED_LATE_SHARE: f64 = 0.02;
 
 #[derive(Clone, Copy)]
 struct Trial {
     step: usize,
-    /// Se o usuário muda o limite no meio, o que já se aprendeu não vale mais.
+    /// If the user changes the limit midway, what was learned no longer applies.
     fps: f64,
 }
 
 impl Trial {
-    /// O maior corte que não atrasou nada.
+    /// The largest cut that made nothing late.
     fn proven_cut(self) -> i32 {
         self.step.checked_sub(1).map_or(0, |step| TRIAL_CUTS[step])
     }
@@ -58,22 +58,22 @@ struct Attached {
     probe: WorkProbe,
     work_ms: Vec<f64>,
     trial: Option<Trial>,
-    /// Há quanto tempo o jogo está em primeiro plano desde a última troca. Sair dele pausa, sem perder o que já se mediu.
+    /// How long the game has been in the foreground since the last change. Leaving it pauses, without losing what was measured.
     focused_seconds: f64,
     has_focus: bool,
     last_tick: f64,
     next_decision: f64,
 }
 
-/// Decide quanto da espera pode vir antes do input. Cada troca faz o RTSS reler o perfil dentro do jogo, o que custa um
-/// quadro de uns 48 ms, então um jogo aberto recebe no máximo `MAXIMUM_CHOICES` escolhas, cada uma com uma volta a zero se os
-/// quadros atrasarem, ou uma única série de `TRIAL_CUTS`. O corte fica no perfil, e na próxima vez já vale desde o começo.
+/// Decides how much of the wait can come before input. Each change makes RTSS reread the profile inside the game, which costs
+/// one frame of about 48 ms, so an open game gets at most `MAXIMUM_CHOICES` choices, each with one return to zero if
+/// frames run late, or a single series of `TRIAL_CUTS`. The cut stays in the profile and applies from the start next time.
 pub struct AutoTuner {
     clock: Instant,
     game: Option<Attached>,
-    /// Quantas escolhas cada processo já teve, contando as de não mexer.
+    /// How many choices each process has had, counting the ones that changed nothing.
     choices: HashMap<u32, u32>,
-    /// O jogo atual ainda está sendo medido para uma escolha.
+    /// The current game is still being measured for a choice.
     is_learning: bool,
 }
 
@@ -82,12 +82,12 @@ impl AutoTuner {
         Self { clock: Instant::now(), game: None, choices: HashMap::new(), is_learning: false }
     }
 
-    /// Só o aprendizado precisa de leituras frequentes.
+    /// Only learning needs frequent readings.
     pub fn is_sampling(&self) -> bool {
         self.is_learning && self.game.as_ref().is_some_and(|game| game.has_focus)
     }
 
-    /// `settings_of` devolve os ajustes de um jogo da lista. O resultado é o jogo e o novo corte a gravar.
+    /// `settings_of` returns the settings of a game on the list. The result is the game and the new cut to write.
     pub fn tick(&mut self, memory: &SharedMemory, settings_of: impl Fn(&str) -> Option<LimitSettings>) -> Option<(String, i32)> {
         let now = self.clock.elapsed().as_secs_f64();
         let tunable = |executable: &str| settings_of(executable).filter(LimitSettings::is_precise);
@@ -105,7 +105,7 @@ impl AutoTuner {
         let foreground = foreground_process_id();
         game.has_focus = foreground == game.process_id;
         if !game.has_focus {
-            // Fora de foco o jogo muda de ritmo, e a medição dele não vale. Outro jogo no lugar dele começa do zero.
+            // Out of focus the game changes pace, and measuring it is worthless. Another game in its place starts from zero.
             let live = memory.games();
             let is_live = |process_id: u32| live.iter().any(|game| game.process_id == process_id);
             if !is_live(game.process_id) || is_live(foreground) {
@@ -168,7 +168,7 @@ impl AutoTuner {
 }
 
 impl Attached {
-    /// O próximo corte: um maior se este não atrasou nada, o anterior se atrasou, ou `None` enquanto não se sabe.
+    /// The next cut: a larger one if this made nothing late, the previous one if it did, or `None` while unknown.
     fn judge(&mut self, trial: Trial, memory: &SharedMemory, settings: &LimitSettings) -> Option<i32> {
         if settings.fps != trial.fps {
             self.trial = None;
@@ -202,7 +202,7 @@ fn cut_for(work_ms: &mut [f64], target_ms: f64) -> i32 {
 
 fn foreground_process_id() -> u32 {
     let mut process_id = 0;
-    // SAFETY: consulta a janela, sem abrir o processo do jogo.
+    // SAFETY: queries the window, without opening the game's process.
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process_id) };
     process_id
 }

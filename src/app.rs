@@ -1,4 +1,4 @@
-//! O estado do programa e o que cada ação do usuário faz com ele. Nada aqui abre janelas modais.
+//! The program's state and what each user action does to it. Nothing here opens modal windows.
 
 use crate::controls::Controls;
 use crate::frame::resize;
@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 mod latency;
 mod rows;
 
-/// Programas de desktop também aparecem no RTSS, a poucos FPS.
+/// Desktop programs also show up in RTSS, at a few FPS.
 const SLOWEST_GAME_FPS: f64 = 15.0;
 
 pub const MODES: [(LimiterMode, &str, &str); 4] = [
@@ -45,7 +45,7 @@ impl Game {
         if self.is_global() {
             return "All other games";
         }
-        // O sufixo da Unreal se repete em muitos jogos e só toma o espaço do nome.
+        // Unreal's suffix repeats across many games and only takes space from the name.
         [".exe", "-Win64-Shipping", "-WinGDK-Shipping"].iter().fold(&self.name, |name, suffix| without_suffix(name, suffix))
     }
 }
@@ -89,7 +89,7 @@ pub struct App {
     drag: Option<rows::Drag>,
     selected: usize,
     first_row: usize,
-    /// A linha com um número que não vale.
+    /// The row holding a number that is not valid.
     failed_row: Option<usize>,
     pub layout: Layout,
     pub notice: Option<Notice>,
@@ -153,7 +153,7 @@ impl App {
         self.logo
     }
 
-    /// Os números do jogo selecionado ou, se ele está fechado, os de outro que esteja aberto.
+    /// The numbers of the selected game or, if it is closed, of another one that is open.
     pub fn live_numbers(&self) -> Option<&str> {
         let selected = self.games.get(self.selected).and_then(|game| game.live.as_ref());
         selected.or_else(|| self.games.iter().find_map(|game| game.live.as_ref())).map(|live| live.numbers.as_str())
@@ -163,9 +163,9 @@ impl App {
         self.controls.focus_row(self.selected);
     }
 
-    // ---------- lista ----------
+    // ---------- list ----------
 
-    /// Relê os perfis do disco, já que o próprio RTSS também pode alterá-los.
+    /// Rereads the profiles from disk, since RTSS itself can change them too.
     pub fn reload_from_disk(&mut self) {
         if self.is_connected() && self.drag.is_none() && !self.is_editing() {
             let selected = self.selected_game().name.clone();
@@ -213,7 +213,7 @@ impl App {
         self.games.iter().position(|game| game.name.eq_ignore_ascii_case(name))
     }
 
-    /// Os jogos abertos que ainda não estão na lista, do mais rápido ao mais lento.
+    /// The open games not on the list yet, fastest first.
     pub fn running_candidates(&self) -> Vec<String> {
         let mut games = self.live_games();
         games.retain(|game| game.fps >= SLOWEST_GAME_FPS && self.find(&game.executable).is_none());
@@ -227,7 +227,7 @@ impl App {
         names
     }
 
-    /// `chosen` é o caminho de um arquivo ou só o nome de um jogo aberto.
+    /// `chosen` is a file path or just the name of an open game.
     pub fn add_game(&mut self, chosen: &str) {
         let name = chosen.rsplit('\\').next().unwrap_or_default();
         self.icons.learn(chosen);
@@ -265,7 +265,7 @@ impl App {
         }
     }
 
-    // ---------- ajustes ----------
+    // ---------- settings ----------
 
     fn last_limit_of(&self, game: &str) -> f64 {
         self.remembered.find(game).unwrap_or(self.refresh_rate)
@@ -304,20 +304,20 @@ impl App {
         MODES.iter().find(|(other, ..)| Some(*other) == mode).map_or("", |(_, name, _)| name)
     }
 
-    // ---------- ao vivo ----------
+    // ---------- live ----------
 
     fn live_games(&self) -> Vec<LiveGame> {
         self.memory.as_ref().map(SharedMemory::games).unwrap_or_default()
     }
 
-    /// Devolve se há um jogo ao vivo, para a janela escolher o ritmo das leituras.
+    /// Returns whether a game is live, so the window can choose how often to read.
     pub fn show_live_stats(&mut self) -> bool {
         if !self.is_connected() {
             return false;
         }
         let mut running = self.live_games();
         if running.is_empty() && !self.tuner.is_sampling() {
-            // Um RTSS reaberto cria outra memória com o mesmo nome.
+            // A reopened RTSS creates another mapping with the same name.
             self.memory = SharedMemory::open();
             running = self.live_games();
         }
@@ -334,7 +334,7 @@ impl App {
         for (index, game) in self.games.iter_mut().enumerate() {
             let live = if game.is_global() { other } else { running.iter().find(|live| live.executable.eq_ignore_ascii_case(&game.name)) };
             let live = live.map(|live| Readings::new(&game.settings, live));
-            // Num jogo estável os números quase não mudam, e redesenhar os mesmos gastaria CPU dele.
+            // In a steady game the numbers barely change, and redrawing the same ones would take CPU from it.
             let has_moved = live.as_ref().map(|live| &live.recent_fps) != game.live.as_ref().map(|live| &live.recent_fps);
             game.live = live;
             if has_moved {
@@ -347,7 +347,7 @@ impl App {
         !running.is_empty()
     }
 
-    // ---------- avisos e arranjo ----------
+    // ---------- notices and layout ----------
 
     fn report(&mut self, error: &Error) {
         self.show_notice(&error.to_string(), NoticeAction::Dismiss);
@@ -390,7 +390,7 @@ impl App {
         }
     }
 
-    /// Rearruma tudo e ajusta a altura da janela ao conteúdo.
+    /// Lays everything out again and fits the window height to the content.
     pub fn relayout(&mut self) {
         self.arrange();
         resize(self.window, self.layout.height, self.theme.scale);

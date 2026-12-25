@@ -1,4 +1,4 @@
-//! A pintura dos botões, em cada estado.
+//! Paints the buttons in each state.
 
 use crate::paint::*;
 
@@ -11,7 +11,7 @@ const INSET: f32 = 8.0;
 #[derive(Clone, Copy, PartialEq)]
 pub enum ButtonLook {
     Add,
-    /// Abre um menu.
+    /// Opens a menu.
     Mode,
     OnNotice,
 }

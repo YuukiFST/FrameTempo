@@ -1,8 +1,8 @@
-// Mede um limitador de FPS com dist/FrameTempoBench.exe e imprime um JSON. Requer terminal de administrador e RTSS aberto.
-// node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Chave=valor,...] --fps 144 [--seconds 6] [--warmup 3] [--keep quadros.csv]
+// Measures an FPS limiter with dist/FrameTempoBench.exe and prints JSON. Requires an administrator terminal and RTSS open.
+// node bench.mjs --limiter none|rtss|frametempo|framepacer [--profile Key=value,...] --fps 144 [--seconds 6] [--warmup 3] [--keep frames.csv]
 //               [--scenario uniform|drift|gpu|step] [--seed 42]
-// frametempo: abre dist/FrameTempo.exe minimizado e deixa que ele se ajuste durante o aquecimento, que precisa de 45 s para ele escolher o corte de latência.
-// framepacer: FRAMEPACER_DIR aponta para uma cópia descartável da pasta dele, cujo settings.ini é reescrito.
+// frametempo: opens dist/FrameTempo.exe minimized and lets it tune itself during the warmup, which must be 45 s for it to choose the latency cut.
+// framepacer: FRAMEPACER_DIR points to a disposable copy of its folder, whose settings.ini is rewritten.
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ try {
   const log = join(work, "frames.csv");
   const run = spawnSync(game, ["--fullscreen", "--seconds", String(warmup + Number(options.seconds)), "--out", log,
     "--warmup", String(warmup), "--scenario", options.scenario, "--seed", options.seed], { encoding: "utf8" });
-  if (run.status !== 0) throw new Error(`O jogo saiu com ${run.status} ${run.error ?? ""}`);
+  if (run.status !== 0) throw new Error(`The game exited with ${run.status} ${run.error ?? ""}`);
   if (options.keep) copyFileSync(log, options.keep);
   result = analyze(readFileSync(log, "utf8"));
 } finally {
@@ -43,7 +43,7 @@ console.log(JSON.stringify(result));
 
 async function startFramepacer() {
   const directory = process.env.FRAMEPACER_DIR;
-  if (!directory) throw new Error("Defina FRAMEPACER_DIR.");
+  if (!directory) throw new Error("Set FRAMEPACER_DIR.");
   writeFileSync(join(directory, "settings.ini"), `[framepacer]\r\nversion=1\r\nfps=${fps}\r\nenabled=1\r\n`);
   spawn(join(directory, "framepacer.exe"), { cwd: directory, detached: true, stdio: "ignore" }).unref();
   await new Promise(resolve => setTimeout(resolve, 4000));
@@ -68,16 +68,16 @@ function analyze(csv) {
   const [header, ...lines] = csv.trim().split(/\r?\n/);
   const [, frequency, cpu, start] = header.match(/freq=(\d+) cpu_percent=([\d.]+) start=(\d+)/).map(Number);
   const [, measuredCpu, unmatched] = header.match(/measured_cpu=([\d.]+) unmatched=(\d+)/).map(Number);
-  // Fora de foco o FrameTempo não se ajusta, e o Windows trata o jogo de outro jeito.
+  // Out of focus FrameTempo does not tune itself, and Windows treats the game differently.
   const unfocused = Number(header.match(/unfocused=(\d+)/)[1]);
-  if (unfocused > 5) throw new Error(`O jogo ficou sem foco em ${unfocused} de ${Math.round(5 * (warmup + Number(options.seconds)))} verificações.`);
+  if (unfocused > 5) throw new Error(`The game was out of focus in ${unfocused} of ${Math.round(5 * (warmup + Number(options.seconds)))} checks.`);
   const us = ticks => ticks / frequency * 1e6;
   const frames = lines.map(line => { const [input, , , handoff] = line.split(",").map(Number); return { input, handoff }; })
     .filter(f => f.input >= start + warmup * frequency);
-  if (frames.length < 100) throw new Error(`Só ${frames.length} quadros medidos.`);
+  if (frames.length < 100) throw new Error(`Only ${frames.length} frames measured.`);
   const intervals = frames.slice(1).map((f, i) => us(f.handoff - frames[i].handoff));
   const errors = intervals.map(value => Math.abs(value - 1e6 / fps));
-  // Quanto a imagem anda diferente do tempo que o jogo simulou entre dois quadros: é o tremor visível.
+  // How far the image moves from the time the game simulated between two frames: this is the visible judder.
   const animation = frames.slice(1).map((f, i) => Math.abs(us((f.handoff - frames[i].handoff) - (f.input - frames[i].input))));
   const latency = frames.map(f => us(f.handoff - f.input));
   return {

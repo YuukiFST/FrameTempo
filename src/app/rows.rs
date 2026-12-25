@@ -1,4 +1,4 @@
-//! O que arrastar, digitar e rolar fazem com as linhas dos jogos.
+//! What dragging, typing and scrolling do to the game rows.
 
 use super::{App, MODES, format_fps};
 use crate::controls::OFF;
@@ -9,13 +9,13 @@ use crate::slider::{SliderFace, SliderRange, draw_slider};
 
 const MINIMUM_FPS: f64 = 1.0;
 const MAXIMUM_FPS: f64 = 1000.0;
-/// Menos que isto é um clique que tremeu, e não um arrasto.
+/// Less than this is a shaky click, not a drag.
 const DRAG_THRESHOLD: f32 = 3.0;
 
-/// O limite enquanto a linha é arrastada: cada gravação custa um quadro lento ao jogo, então só a última conta.
+/// The limit while the row is dragged: each write costs the game one slow frame, so only the last one counts.
 #[derive(Clone, Copy)]
 pub struct Drag {
-    /// Onde o arrasto começou, em DIPs; `None` pelo teclado.
+    /// Where the drag started, in DIPs; `None` from the keyboard.
     from: Option<f32>,
     fps: Option<f64>,
 }
@@ -65,7 +65,7 @@ impl App {
         }
     }
 
-    /// O Async de um jogo que nunca teve limite é só o padrão do RTSS, e não uma escolha do usuário.
+    /// Async in a game that never had a limit is just the RTSS default, not a user choice.
     fn apply_fps(&mut self, fps: f64) {
         let settings = self.selected_game().settings;
         let mode = if settings.fps <= 0.0 && settings.mode == LimiterMode::Async { LimiterMode::FrontEdgeSync } else { settings.mode };
@@ -79,7 +79,7 @@ impl App {
         self.arrange();
     }
 
-    /// O número digitado; vazio, 0 ou "Off" tira o limite.
+    /// The typed number; empty, 0 or "Off" removes the limit.
     pub fn commit_number(&mut self, index: usize) {
         if index >= self.games.len() {
             return;
@@ -133,7 +133,7 @@ impl App {
     }
 }
 
-/// Aceita vírgula ou ponto e até três casas, como o RTSS guarda.
+/// Accepts a comma or a dot and up to three decimals, as RTSS stores them.
 fn parse_fps(text: &str) -> Option<f64> {
     let text = text.trim().replace(',', ".");
     if text.is_empty() || text.eq_ignore_ascii_case(OFF) {

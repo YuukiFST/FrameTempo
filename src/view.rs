@@ -1,4 +1,4 @@
-//! Desenha o que não é controle: a barra de título, com os números do jogo aberto, e os avisos.
+//! Draws what is not a control: the title bar, with the open game's numbers, and the notices.
 
 use crate::app::App;
 use crate::frame::{WIDTH, draw_frame_buttons};

@@ -1,43 +1,43 @@
 # Design
 
-Para quem joga e quer um limite de FPS sem pensar em mais nada.
-A janela é a própria lista de jogos: cada jogo é uma faixa, e o ícone dele se arrasta até o limite.
+For people who play and want an FPS limit without thinking about anything else.
+The window is the list of games itself: each game is a row, and its icon is dragged to the limit.
 
-## Composição
+## Composition
 
-- **Largura fixa de 380**, altura do tamanho do conteúdo, sem a barra de título do Windows. Acima de nove jogos, a lista rola.
-- **Uma faixa por jogo:** ícone, nome e, ao lado, o número, que se edita. **All other games** é a última.
-- **Arrastar até o começo desliga o limite.** Não há chave separada.
-- **Escala igual em todas as faixas**, de 30 a 240 ou até o fim de escala que o limite ou o monitor pedir, para os limites se compararem.
-- **Rodapé:** **Add game** e o modo do jogo selecionado. O menu do modo, que o clique direito na faixa também abre, explica cada um e remove o jogo.
-- **Barra de título:** o FPS e a latência do jogo aberto.
-- **Riscos na faixa:** por onde o FPS passou nos últimos segundos. Um risco só, junto da linha, é movimento liso.
+- **Fixed width of 380**, height set by the content, without the Windows title bar. Above nine games, the list scrolls.
+- **One row per game:** icon, name and, beside it, the number, which can be edited. **All other games** comes last.
+- **Dragging to the start turns the limit off.** There is no separate switch.
+- **Same scale in every row**, from 30 to 240 or up to the end of scale the limit or the monitor calls for, so limits can be compared.
+- **Footer:** **Add game** and the mode of the selected game. The mode menu, which right-clicking the row also opens, explains each mode and removes the game.
+- **Title bar:** the FPS and latency of the open game.
+- **Ticks on the row:** where the FPS went in the last few seconds. A single tick next to the line means smooth motion.
 
-## Marca
+## Brand
 
-- **Uma linha de luz com uma seta que ela segura**, em aço sobre grafite: o quadro sobe até o limite e para ali.
-- `assets/logo.py` a desenha e gera o `.ico` e o `.png`. Abaixo de 48 px os traços engrossam.
+- **A line of light holding back an arrow**, in steel over graphite: the frame rises to the limit and stops there.
+- `assets/logo.py` draws it and generates the `.ico` and the `.png`. Below 48 px the strokes get thicker.
 
-## Cor
+## Color
 
-As cores ficam no começo de `src/paint.rs`.
+The colors are at the top of `src/paint.rs`.
 
-- **Quase preto**, com as faixas e os blocos um tom acima.
-- **A cor de cada faixa vem do ícone do jogo:** o programa não tem uma cor de destaque própria.
-- **Luz fria (`LIGHT`):** a linha do limite e o foco do teclado.
-- **Vermelho (`DANGER`):** só para valor recusado.
-- **Texto com contraste de 4,5:1 ou mais** sobre o fundo real.
+- **Near black**, with rows and tiles one shade above.
+- **Each row's color comes from the game's icon:** the program has no accent color of its own.
+- **Cold light (`LIGHT`):** the limit line and the keyboard focus.
+- **Red (`DANGER`):** only for a rejected value.
+- **Text contrast of 4.5:1 or more** against the actual background.
 
-## Texto
+## Text
 
-- **Interface em inglês**, com frases curtas.
-- **Segoe UI Variable** (Segoe UI no Windows 10): 13 no texto, 12 no rodapé e na barra de título, 17 no número.
-- **Ícones** só do Segoe MDL2 Assets, com texto ao lado ou nome para leitores de tela.
+- **Everything in English**, interface, documentation and code, in short sentences.
+- **Segoe UI Variable** (Segoe UI on Windows 10): 13 for text, 12 in the footer and title bar, 17 for the number.
+- **Icons** only from Segoe MDL2 Assets, with text beside them or a name for screen readers.
 
-## Comportamento
+## Behavior
 
-- **Controles nativos do Windows**, pintados por nós: a faixa é um controle deslizante, então as setas, Page Up e Page Down funcionam, e Delete remove o jogo.
-- **O limite só é gravado ao soltar** o mouse ou a tecla: cada gravação custa um quadro lento ao jogo.
-- **Um jogo que nunca teve limite entra no Precise**, e não no Async que o RTSS usa por padrão.
-- **Sem animação, e só se redesenha o que mudou**, para não gastar a CPU do jogo.
-- **Remover acontece na hora e pode ser desfeito**, sem pergunta de confirmação.
+- **Native Windows controls**, painted by us: the row is a slider, so the arrow keys, Page Up and Page Down work, and Delete removes the game.
+- **The limit is only written on release** of the mouse or key: each write costs the game one slow frame.
+- **A game that never had a limit starts in Precise**, not in the Async that RTSS uses by default.
+- **No animation, and only what changed is redrawn**, to spare the game's CPU.
+- **Removal is immediate and can be undone**, with no confirmation prompt.

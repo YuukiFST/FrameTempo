@@ -1,5 +1,5 @@
-// Desenha o painel do benchmark. O painel é refeito poucas vezes por segundo numa imagem, e cada quadro só a copia:
-// assim a riqueza dele não muda o trabalho do jogo que está sendo medido.
+// Draws the benchmark panel. The panel is redone a few times per second into an image, and each frame only copies it:
+// that way its richness does not change the work of the game being measured.
 #pragma once
 #include "FrameStats.h"
 #include <d2d1.h>
@@ -26,7 +26,7 @@ inline std::wstring Format(const wchar_t* format, ...) {
     return text;
 }
 
-/// O que não vem dos quadros: quem limita, qual carga, quanto custa.
+/// What does not come from the frames: who limits, which load, what it costs.
 struct RunInfo { std::wstring limiter, load; double seconds = 0, cpuPercent = 0, memoryMb = 0; size_t frames = 0; int refreshHz = 0; };
 
 class Screen {
@@ -72,7 +72,7 @@ public:
         target_->BeginDraw();
         for (int i = 0; i < overdraw; i++) target_->FillRectangle({ 0, 0, size.width, size.height }, veil_.Get());
         target_->DrawBitmap(image_.Get());
-        // Barra em movimento constante: engasgos aparecem a olho nu.
+        // A bar in constant motion: stutters show to the naked eye.
         const float x = std::fmod(static_cast<float>(Ms(Now()) * 0.6), size.width);
         target_->FillRectangle({ x, 0, x + 6, size.height }, bar_.Get());
         Check(target_->EndDraw(), L"EndDraw");
@@ -127,7 +127,7 @@ private:
         const float top = GroupTop + 28 + 7 * RowHeight + 20, bottom = size.height - 52, height = (bottom - top - 24) / 2;
         std::vector<double> fps; fps.reserve(s.intervals.size());
         for (const double ms : s.intervals) fps.push_back(1000 / ms);
-        // Escala em torno da média, no mínimo +-5%, para que o ruído de um limitador bom apareça como linha reta.
+        // Scale around the average, at least +-5%, so the noise of a good limiter shows as a straight line.
         const double half = std::max({ s.Fps() * 0.05, 1000 / s.interval.min - s.Fps(), s.Fps() - 1000 / s.interval.max });
         Plot(L"FPS of every frame, last 5 seconds", L"%.0f", fps, { Margin, top, size.width - Margin, top + height }, std::max(0.0, s.Fps() - half), s.Fps() + half, s.Fps(), green_.Get());
         Plot(L"Input latency of every frame, in ms", L"%.1f", s.latencies, { Margin, top + height + 24, size.width - Margin, bottom }, 0, s.latency.max * 1.15, s.latency.mean, blue_.Get());
@@ -140,14 +140,14 @@ private:
         panel_->DrawLine({ box.left, box.bottom }, { box.right, box.bottom }, track_.Get());
         panel_->DrawLine({ box.left, y(middle) }, { box.right, y(middle) }, track_.Get());
         for (const double value : { low, middle, high }) {
-            // A média pode cair em cima de um extremo; o rótulo dela é o que fica.
+            // The average can land on top of an extreme; its label is the one that stays.
             if (value != middle && std::fabs(y(value) - y(middle)) < RowHeight) continue;
             Text(Format(number, value), values_.Get(), { box.right, y(value) - RowHeight / 2, box.right + ScaleWidth, y(value) + RowHeight / 2 }, gray_.Get());
         }
 
         ComPtr<ID2D1PathGeometry> line; Check(d2d_->CreatePathGeometry(&line), L"CreatePathGeometry");
         ComPtr<ID2D1GeometrySink> sink; Check(line->Open(&sink), L"Open");
-        // Um ponto por pixel no máximo, sempre o pior quadro do trecho, para nenhum engasgo sumir.
+        // At most one point per pixel, always the worst frame of the stretch, so no stutter disappears.
         const size_t step = static_cast<size_t>(values.size() / (box.right - box.left)) + 1;
         for (size_t i = 0; i < values.size(); i += step) {
             double worst = values[i];

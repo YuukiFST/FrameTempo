@@ -1,5 +1,5 @@
-//! Lê e grava limites pela API de perfis exportada por RTSSHooks64.dll.
-//! Um jogo é o nome do executável; o perfil global é a string vazia.
+//! Reads and writes limits through the profile API exported by RTSSHooks64.dll.
+//! A game is its executable name; the global profile is the empty string.
 
 use crate::installation::{Installation, rtss_window};
 use crate::settings::{LimitSettings, LimiterMode};
@@ -16,16 +16,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub const GLOBAL: &str = "";
 const FRACTIONAL_DENOMINATOR: u32 = 1000;
 const UPDATE_SETTINGS_MESSAGE: u32 = WM_APP + 100;
-/// O `PassiveWaitLimit` que a versão 1.0 gravava.
+/// The `PassiveWaitLimit` version 1.0 wrote.
 const OUTDATED_PASSIVE_WAIT: i32 = 250;
 const LATENCY_CUT_KEY: &str = "PreemptiveWaitThreshold";
 
-/// Espera do limitador medida em .perf: dorme até 500 us antes do alvo e só então gira a CPU.
-/// O padrão do RTSS gira por até 2000 us, com a mesma precisão. Sem dormir nos últimos 750 us, um corte de latência
-/// não estraga o ritmo: com 250, o erro p99 ia de 2 para mais de 100 us.
+/// The limiter's wait, measured in .perf: sleeps until 500 us before the target and only then spins the CPU.
+/// The RTSS default spins for up to 2000 us, with the same precision. By not sleeping in the last 750 us, a latency cut
+/// does not hurt the pace: with 250, the p99 error went from 2 to over 100 us.
 const PRECISE_WAIT: [(&str, i32); 3] = [("PassiveWaitLimit", 750), ("ActiveWaitLimit", 500), ("PassiveWaitThreshold", 100)];
 
-/// Perfis dos codificadores de vídeo do RTSS, que dividem a pasta com os jogos.
+/// Profiles of the RTSS video encoders, which share the folder with the games.
 const ENCODER_SETTINGS: [&str; 5] = ["SaveMedia", "QSV", "VCE", "NVENC", "VCEAMF"];
 
 type ProfileCall = unsafe extern "C" fn(*const c_char);
@@ -45,12 +45,12 @@ pub struct Profiles {
 impl Profiles {
     pub fn open(installation: &Installation) -> Result<Self> {
         let path = wide(&installation.hooks_library().to_string_lossy());
-        // SAFETY: a DLL é a que o próprio RTSS instala, e fica carregada até o fim do processo.
+        // SAFETY: the DLL is the one RTSS itself installs, and it stays loaded until the process ends.
         let library = unsafe { LoadLibraryW(path.as_ptr()) };
         if library.is_null() {
             return Err(Error::last_os("Could not load RTSSHooks64.dll"));
         }
-        // SAFETY: as assinaturas são as do SDK do RTSS, e `export` nunca devolve um endereço nulo.
+        // SAFETY: the signatures are those of the RTSS SDK, and `export` never returns a null address.
         unsafe {
             Ok(Self {
                 directory: installation.profiles_directory(),
@@ -88,7 +88,7 @@ impl Profiles {
     pub fn write(&self, game: &str, settings: &LimitSettings) -> Result<()> {
         call(self.load, game)?;
         let denominator = if settings.fps.fract() == 0.0 { 1 } else { FRACTIONAL_DENOMINATOR };
-        // O RTSS recusa um limite acima de denominador * 1000, então o denominador vai primeiro.
+        // RTSS rejects a limit above denominator * 1000, so the denominator goes first.
         self.set(c"FramerateLimitDenominator", denominator)?;
         self.set(c"FramerateLimit", (settings.fps * f64::from(denominator)).round() as u32)?;
         self.set(c"SyncLimiter", settings.mode as u32)?;
@@ -97,9 +97,9 @@ impl Profiles {
         }
         call(self.save, game)?;
 
-        // Chaves que a API de perfis não expõe; sem elas, o RTSS volta ao próprio padrão.
+        // Keys the profile API does not expose; without them, RTSS goes back to its own default.
         let is_precise = settings.mode == LimiterMode::FrontEdgeSync;
-        // No Reflex quem espera é o driver, então estas chaves não valem lá.
+        // In Reflex the driver does the waiting, so these keys have no effect there.
         let waits_in_rtss = settings.mode != LimiterMode::Reflex;
         for (key, value) in PRECISE_WAIT {
             self.write_key(game, key, waits_in_rtss.then_some(value))?;
@@ -109,7 +109,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// Se o perfil é da versão 1.0, cujas esperas e cortes de latência pioravam o ritmo.
+    /// Whether the profile is from version 1.0, whose waits and latency cuts hurt the pace.
     pub fn is_outdated(&self, game: &str) -> bool {
         PRECISE_WAIT.iter().all(|&(key, value)| self.read_key(game, key) == if key == "PassiveWaitLimit" { OUTDATED_PASSIVE_WAIT } else { value })
     }
@@ -120,7 +120,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// Devolve o conteúdo do perfil apagado, para `restore`.
+    /// Returns the content of the deleted profile, for `restore`.
     pub fn delete(&self, game: &str) -> Result<Vec<u8>> {
         let backup = fs::read(self.path_of(game)).map_err(|e| Error(format!("Could not read the profile: {e}")))?;
         call(self.delete, game)?;
@@ -136,14 +136,14 @@ impl Profiles {
 
     fn read_key(&self, game: &str, key: &str) -> i32 {
         let (section, key, path) = (wide("Framerate"), wide(key), self.wide_path(game));
-        // SAFETY: os textos terminam em zero e vivem até o fim da chamada.
+        // SAFETY: the texts end in zero and live until the call ends.
         unsafe { GetPrivateProfileIntW(section.as_ptr(), key.as_ptr(), 0, path.as_ptr()) as i32 }
     }
 
     fn write_key(&self, game: &str, key: &str, value: Option<i32>) -> Result<()> {
         let (section, key, path) = (wide("Framerate"), wide(key), self.wide_path(game));
         let value = value.map(|v| wide(&v.to_string()));
-        // SAFETY: os textos terminam em zero e vivem até o fim da chamada; valor nulo apaga a chave.
+        // SAFETY: the texts end in zero and live until the call ends; a null value deletes the key.
         let written = unsafe { WritePrivateProfileStringW(section.as_ptr(), key.as_ptr(), value.as_ref().map_or(null(), |v| v.as_ptr()), path.as_ptr()) };
         if written == 0 { Err(Error::last_os("Could not write the RTSS profile")) } else { Ok(()) }
     }
@@ -158,7 +158,7 @@ impl Profiles {
 
     fn get(&self, property: &CStr) -> Result<u32> {
         let mut value = 0u32;
-        // SAFETY: a propriedade é um DWORD e o tamanho informado é o dele.
+        // SAFETY: the property is a DWORD and the size given is its own.
         let found = unsafe { (self.get)(property.as_ptr(), (&raw mut value).cast(), size_of::<u32>() as u32) };
         if found == 0 {
             return Err(Error(format!("RTSS does not recognize the property {}.", property.to_string_lossy())));
@@ -168,7 +168,7 @@ impl Profiles {
 
     fn set(&self, property: &CStr, wanted: u32) -> Result<()> {
         let mut value = wanted;
-        // SAFETY: como em `get`.
+        // SAFETY: as in `get`.
         unsafe { (self.set)(property.as_ptr(), (&raw mut value).cast(), size_of::<u32>() as u32) };
         if self.get(property)? != wanted {
             return Err(Error(format!("RTSS rejected {} = {wanted}.", property.to_string_lossy())));
@@ -177,7 +177,7 @@ impl Profiles {
     }
 
     fn notify_rtss(&self) {
-        // SAFETY: a função não recebe nada, e a mensagem não leva ponteiros.
+        // SAFETY: the function takes nothing, and the message carries no pointers.
         unsafe {
             (self.update)();
             let window = rtss_window();
@@ -190,14 +190,14 @@ impl Profiles {
 
 fn call(function: ProfileCall, game: &str) -> Result<()> {
     let name = to_ansi(game)?;
-    // SAFETY: `name` termina em zero, e a DLL copia o que precisa.
+    // SAFETY: `name` ends in zero, and the DLL copies what it needs.
     unsafe { function(name.as_ptr().cast()) };
     Ok(())
 }
 
-/// Nunca devolve `Ok(None)`: quem chama converte o resultado num ponteiro de função.
+/// Never returns `Ok(None)`: the caller turns the result into a function pointer.
 fn export(library: HMODULE, name: &CStr) -> Result<FARPROC> {
-    // SAFETY: o nome termina em zero.
+    // SAFETY: the name ends in zero.
     let address = unsafe { GetProcAddress(library, name.as_ptr().cast()) };
     if address.is_none() {
         return Err(Error(format!("RTSSHooks64.dll does not export {}.", name.to_string_lossy())));

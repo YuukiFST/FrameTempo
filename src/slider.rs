@@ -1,5 +1,5 @@
-//! A linha de um jogo: um controle deslizante do Windows, com teclado e leitor de tela, pintado como uma faixa que o
-//! ícone do jogo arrasta. Arrastar até o começo tira o limite.
+//! A game's row: a Windows slider, with keyboard and screen reader support, painted as a strip that the game's
+//! icon drags along. Dragging to the start removes the limit.
 
 use crate::controls::send;
 use crate::layout::{ICON, PILL};
@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture
 use windows_sys::Win32::UI::Shell::DefSubclassProc;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Mensagens que a linha manda à janela, com o identificador do controle em `wparam` e o x, em pixels, em `lparam`.
+/// Messages the row sends to the window, with the control's identifier in `wparam` and x, in pixels, in `lparam`.
 pub const SLIDER_PRESSED: u32 = WM_APP + 1;
 pub const SLIDER_DRAGGED: u32 = WM_APP + 2;
 pub const SLIDER_RELEASED: u32 = WM_APP + 3;
@@ -18,24 +18,24 @@ pub const SLIDER_REMOVED: u32 = WM_APP + 4;
 pub const RADIUS: f32 = 12.0;
 const SLOWEST: f64 = 30.0;
 const SECTION: f64 = 210.0;
-/// O ícone inteiro cabe antes do limite mais baixo.
+/// The whole icon fits before the lowest limit.
 const START: f32 = 44.0;
 const END: f32 = PILL.0 - 4.0;
-/// Soltar antes daqui desliga o limite.
+/// Releasing before this point turns the limit off.
 const OFF_BEFORE: f32 = START - 8.0;
 const GRID: &str = "\u{E80A}";
 
-/// A escala das linhas, a mesma em todas para os limites se compararem.
+/// The scale of the rows, the same in all of them so limits can be compared.
 #[derive(Clone, Copy, PartialEq)]
 pub struct SliderRange {
     pub maximum: f64,
 }
 
 impl SliderRange {
-    /// A posição do controle que significa sem limite.
+    /// The control position that means no limit.
     pub const OFF: f64 = SLOWEST - 1.0;
 
-    /// De 30 a 240, ou até o primeiro fim de escala que alcance `fps`: 450, 660, 870 ou 1080.
+    /// From 30 to 240, or up to the first end of scale that reaches `fps`: 450, 660, 870 or 1080.
     pub fn reaching(fps: f64) -> Self {
         Self { maximum: SLOWEST + SECTION * ((fps - SLOWEST) / SECTION).ceil().max(1.0) }
     }
@@ -45,7 +45,7 @@ impl SliderRange {
         START + share * (END - START)
     }
 
-    /// O FPS inteiro em `x`, ou 0 no começo da faixa.
+    /// The whole FPS at `x`, or 0 at the start of the row.
     pub fn fps_at(self, x: f32) -> f64 {
         if x < OFF_BEFORE {
             return 0.0;
@@ -57,13 +57,13 @@ impl SliderRange {
 
 pub struct SliderFace<'a> {
     pub range: SliderRange,
-    /// 0 sem limite.
+    /// 0 without a limit.
     pub fps: f64,
     pub title: &'a str,
-    /// `None` na linha de todos os outros jogos, que ganha um desenho genérico.
+    /// `None` on the row for all other games, which gets a generic glyph.
     pub icon: Option<GameIcon>,
     pub is_global: bool,
-    /// Os FPS por que o jogo passou nos últimos segundos.
+    /// The FPS values the game went through in the last few seconds.
     pub recent_fps: &'a [u32],
     pub has_error: bool,
     pub is_selected: bool,
@@ -108,7 +108,7 @@ pub fn draw_slider(p: &Painter, area: Rect, face: &SliderFace) {
     p.text(title, place, Font::Body, color, Align::Left);
 }
 
-/// O limite é uma linha de luz: um brilho largo e fraco, com um núcleo fino.
+/// The limit is a line of light: a wide, faint glow with a thin core.
 fn draw_light(p: &Painter, x: f32, area: Rect) {
     const REACH: f32 = 12.0;
     let glow = Rect::new(x - REACH, area.y + 6.0, 2.0 * REACH, area.h - 12.0);
@@ -117,15 +117,15 @@ fn draw_light(p: &Painter, x: f32, area: Rect) {
     p.round(Rect::new(x - 1.0, area.y + 8.0, 2.0, area.h - 16.0), 1.0, LIGHT);
 }
 
-/// As duas primeiras maiúsculas do nome, ou as duas primeiras letras quando não há.
+/// The first two capitals of the name, or the first two letters when there are none.
 fn initials(title: &str) -> String {
     let capitals: String = title.chars().filter(|c| c.is_uppercase()).take(2).collect();
     if capitals.chars().count() == 2 { capitals } else { title.chars().take(2).collect::<String>().to_uppercase() }
 }
 
-/// O deslizante do Windows salta de página ao clicar: aqui o mouse vira mensagens para a janela, e o teclado fica com ele.
+/// The Windows slider jumps by a page on click: here the mouse becomes messages to the window, and the keyboard stays with it.
 pub unsafe extern "system" fn slider_procedure(slider: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
-    // SAFETY: só consulta e captura o mouse para um controle vivo desta janela.
+    // SAFETY: only queries and captures the mouse for a live control of this window.
     unsafe {
         let tell = |message: u32| send(GetParent(slider), message, GetDlgCtrlID(slider) as WPARAM, lparam);
         match message {
@@ -156,13 +156,13 @@ pub unsafe extern "system" fn slider_procedure(slider: HWND, message: u32, wpara
                 return 1;
             }
             WM_KEYDOWN if wparam as u16 == VK_DELETE => {
-                // Remover destrói este controle, então a mensagem precisa esperar esta terminar.
+                // Removing destroys this control, so the message has to wait for this one to finish.
                 PostMessageW(GetParent(slider), SLIDER_REMOVED, GetDlgCtrlID(slider) as WPARAM, 0);
                 return 0;
             }
             _ => {}
         }
-        // Num deslizante do Windows, para cima diminui; aqui aumenta.
+        // In a Windows slider, up decreases; here it increases.
         let wparam = match wparam as u16 {
             _ if message != WM_KEYDOWN => wparam,
             VK_UP => VK_RIGHT as WPARAM,

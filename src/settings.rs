@@ -1,10 +1,10 @@
-//! O limite de um jogo e a memória do último FPS escolhido.
+//! A game's limit and the memory of the last FPS chosen.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-/// Valores na ordem do seletor "Framerate limiter mode" do RTSS.
+/// Values in the order of the RTSS "Framerate limiter mode" selector.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LimiterMode {
     Async = 0,
@@ -26,10 +26,10 @@ impl LimiterMode {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LimitSettings {
-    /// 0 significa sem limite.
+    /// 0 means no limit.
     pub fps: f64,
     pub mode: LimiterMode,
-    /// Porcentagem do quadro esperada antes de o jogo ler o input, em vez de depois. Só vale em `FrontEdgeSync`.
+    /// Percentage of the frame waited before the game reads input, instead of after. Only applies to `FrontEdgeSync`.
     pub latency_cut: i32,
 }
 
@@ -44,7 +44,7 @@ impl LimitSettings {
         self.fps > 0.0 && self.mode == LimiterMode::FrontEdgeSync
     }
 
-    /// Troca o limite mantendo o tempo que o jogo tem para montar o quadro.
+    /// Changes the limit while keeping the time the game has to build the frame.
     pub fn with_fps(self, fps: f64) -> Self {
         if self.fps <= 0.0 || fps <= 0.0 || self.latency_cut == 0 {
             return Self { fps, ..self };
@@ -54,7 +54,7 @@ impl LimitSettings {
     }
 }
 
-/// Guarda o último FPS de cada jogo, porque no RTSS desligar o limite é gravar 0 e o número se perde.
+/// Keeps each game's last FPS, because turning the limit off in RTSS means writing 0 and the number is lost.
 pub struct RememberedLimits {
     path: PathBuf,
     limits: BTreeMap<String, f64>,
@@ -76,7 +76,7 @@ impl RememberedLimits {
         self.limits.get(&game.to_lowercase()).copied()
     }
 
-    /// Perder esta lembrança só faz o campo voltar ao padrão, então uma falha ao gravar não interrompe o usuário.
+    /// Losing this memory only sends the field back to the default, so a failed write does not interrupt the user.
     pub fn remember(&mut self, game: &str, fps: f64) {
         if self.limits.insert(game.to_lowercase(), fps) == Some(fps) {
             return;

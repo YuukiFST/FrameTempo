@@ -1,4 +1,4 @@
-// O trabalho de CPU que cada quadro do jogo sintético simula. A mesma semente repete a mesma sequência.
+// The CPU work each frame of the synthetic game simulates. The same seed repeats the same sequence.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -6,8 +6,8 @@
 
 enum class Scenario { Uniform, Drift, Gpu, Step };
 
-// Uniform: 1,5 a 3 ms, sorteio independente. Drift: carga que muda devagar, com picos, como numa partida.
-// Gpu: pouca CPU e a placa de vídeo ocupada por OverdrawLayers camadas de tela cheia. Step: menu leve por 10 s, depois uma cena pesada.
+// Uniform: 1.5 to 3 ms, independent draws. Drift: a load that changes slowly, with spikes, as in a match.
+// Gpu: little CPU and the graphics card busy with OverdrawLayers full-screen layers. Step: light menu for 10 s, then a heavy scene.
 class Workload {
 public:
     static constexpr int OverdrawLayers = 60;

@@ -1,4 +1,4 @@
-// Junta os quadros do jogo aos eventos de Present e resume os últimos segundos.
+// Joins the game's frames to the Present events and sums up the last few seconds.
 #pragma once
 #include <windows.h>
 #include <algorithm>
@@ -28,7 +28,7 @@ struct Stats {
     bool ready = false;
     Spread interval, paceError, latency, animationError, work;
     double low1 = 0, latePercent = 0;
-    std::array<double, PaceLimitsMs.size() + 1> paceShare{}; // % dos quadros em cada faixa; a última é acima de todos os limites
+    std::array<double, PaceLimitsMs.size() + 1> paceShare{}; // % of frames in each band; the last one is above every limit
     std::vector<double> intervals, latencies;
     double Fps() const { return 1000 / interval.mean; }
 };
@@ -40,7 +40,7 @@ public:
     const std::vector<Frame>& Done() const { return done_; }
     size_t Unmatched() const { return unmatched_; }
 
-    // Um evento de Present pertence ao quadro cujo intervalo [presentCall, presentReturn] o contém.
+    // A Present event belongs to the frame whose interval [presentCall, presentReturn] contains it.
     void Match(const std::vector<long long>& presents) {
         for (const long long at : presents) {
             while (!pending_.empty() && pending_.front().presentReturn < at) { pending_.pop_front(); unmatched_++; }
@@ -64,7 +64,7 @@ public:
             const Frame &f = done_[i], &before = done_[i - 1];
             s.intervals.push_back(Ms(f.handoff - before.handoff));
             s.latencies.push_back(Ms(f.handoff - f.input));
-            // Quanto a imagem anda diferente do tempo que o jogo simulou: é o tremor visível.
+            // How far the image moves from the time the game simulated: this is the visible judder.
             animation.push_back(std::fabs(Ms((f.handoff - before.handoff) - (f.input - before.input))));
             work.push_back(Ms(f.presentCall - f.input));
         }

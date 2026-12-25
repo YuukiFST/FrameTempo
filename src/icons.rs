@@ -1,5 +1,5 @@
-//! O ícone de cada jogo, tirado do próprio executável. O perfil do RTSS só guarda o nome do arquivo, então o caminho vem
-//! do jogo aberto, da escolha do usuário ou da lista de programas que o Windows já executou.
+//! Each game's icon, taken from its own executable. The RTSS profile only stores the file name, so the path comes
+//! from the open game, from the user's choice or from the list of programs Windows has already run.
 
 use crate::paint::{Color, GameIcon, NEUTRAL_TINT};
 use crate::win::{from_wide, wide};
@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICO
 
 const RUN_PROGRAMS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
 const NAME_SUFFIX: &str = ".FriendlyAppName";
-/// O lançador de um jogo da Unreal fica três pastas acima e costuma ter o ícone que falta ao executável de verdade.
+/// An Unreal game's launcher sits three folders up and usually has the icon the real executable lacks.
 const UNREAL_FOLDER: &str = r"\Binaries\Win64\";
 
 pub struct Icons {
@@ -32,7 +32,7 @@ impl Icons {
         self.release();
     }
 
-    /// Um caminho visto agora vale mais que os lembrados pelo Windows.
+    /// A path seen now is worth more than the ones Windows remembers.
     pub fn learn(&mut self, path: &str) {
         let path = PathBuf::from(path);
         if !path.is_absolute() {
@@ -45,7 +45,7 @@ impl Icons {
         }
         known.insert(0, path);
         if let Some(Some(icon)) = self.icons.remove(&key) {
-            // SAFETY: o ícone é nosso, e ninguém o desenha fora desta thread.
+            // SAFETY: the icon is ours, and nobody draws it outside this thread.
             unsafe { DestroyIcon(icon.handle) };
         }
     }
@@ -64,7 +64,7 @@ impl Icons {
 
     fn release(&mut self) {
         for icon in self.icons.drain().filter_map(|(_, icon)| icon) {
-            // SAFETY: cada ícone veio de `PrivateExtractIconsW` e sai do mapa aqui.
+            // SAFETY: each icon came from `PrivateExtractIconsW` and leaves the map here.
             unsafe { DestroyIcon(icon.handle) };
         }
     }
@@ -76,16 +76,16 @@ impl Drop for Icons {
     }
 }
 
-/// O logo do próprio programa. `LR_SHARED` o deixa por conta do Windows, que reaproveita cada tamanho.
+/// The program's own logo. `LR_SHARED` leaves it to Windows, which reuses each size.
 pub fn load_logo(size: i32) -> HICON {
-    // SAFETY: o ícone 1 é o do próprio executável.
+    // SAFETY: icon 1 is the executable's own.
     unsafe { LoadImageW(GetModuleHandleW(null()), 1 as _, IMAGE_ICON, size, size, LR_SHARED) }
 }
 
-/// A média das cores do ícone, em que os pixels mais vivos pesam mais: o cinza de uma moldura não apaga a cor do jogo.
+/// The average of the icon's colors, weighted towards the most vivid pixels: a gray frame does not wash out the game's color.
 fn tint_of(icon: HICON, size: i32) -> Color {
     let mut pixels = vec![0u8; (size * size * 4) as usize];
-    // SAFETY: os dois bitmaps que `GetIconInfo` cria são liberados aqui, e `pixels` tem o tamanho que o cabeçalho pede.
+    // SAFETY: the two bitmaps `GetIconInfo` creates are freed here, and `pixels` has the size the header asks for.
     unsafe {
         let mut parts: ICONINFO = std::mem::zeroed();
         if GetIconInfo(icon, &mut parts) == 0 {
@@ -109,7 +109,7 @@ fn tint_of(icon: HICON, size: i32) -> Color {
         }
         total += weight;
     }
-    // Um ícone em preto e branco não tem cor a emprestar.
+    // A black and white icon has no color to lend.
     if total < f64::from(size * size) {
         return NEUTRAL_TINT;
     }
@@ -137,16 +137,16 @@ fn extract_from(path: &Path, size: i32) -> Option<HICON> {
     let text = wide(&path.to_string_lossy());
     name.get_mut(..text.len())?.copy_from_slice(&text);
     let mut icon: HICON = null_mut();
-    // SAFETY: `name` tem os 260 caracteres que a função pede, e há lugar para o único ícone pedido.
+    // SAFETY: `name` has the 260 characters the function requires, and there is room for the single icon requested.
     let count = unsafe { PrivateExtractIconsW(name.as_ptr(), 0, size, size, &mut icon, null_mut(), 1, 0) };
     (count == 1 && !icon.is_null()).then_some(icon)
 }
 
-/// Os executáveis que o Windows já abriu nesta conta, pelo nome do arquivo.
+/// The executables Windows has already opened on this account, by file name.
 fn run_programs() -> HashMap<String, Vec<PathBuf>> {
     let mut programs: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let mut key: HKEY = null_mut();
-    // SAFETY: a chave é aberta só para leitura e fechada no fim; `length` é o tamanho de `name` a cada volta.
+    // SAFETY: the key is opened read-only and closed at the end; `length` is the size of `name` on every pass.
     unsafe {
         if RegOpenKeyExW(HKEY_CURRENT_USER, wide(RUN_PROGRAMS).as_ptr(), 0, KEY_READ, &mut key) != 0 {
             return programs;

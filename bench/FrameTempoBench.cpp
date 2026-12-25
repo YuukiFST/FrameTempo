@@ -1,6 +1,6 @@
-// Jogo sintético para comparar limitadores: lê o "input", simula trabalho, desenha o painel de medidas e apresenta.
-// Uso: FrameTempoBench.exe [--fullscreen] [--seconds N --out quadros.csv]
-//      [--scenario uniform|drift|gpu|step] [--seed N] [--warmup N]      As teclas aparecem no rodapé da janela.
+// Synthetic game to compare limiters: reads the "input", simulates work, draws the readings panel and presents.
+// Usage: FrameTempoBench.exe [--fullscreen] [--seconds N --out frames.csv]
+//      [--scenario uniform|drift|gpu|step] [--seed N] [--warmup N]      The keys are listed at the bottom of the window.
 #define NOMINMAX
 #include "PresentTrace.h"
 #include "FrameStats.h"
@@ -45,7 +45,7 @@ static double CpuSeconds() {
     return seconds(kernel) + seconds(user);
 }
 
-// O relógio de CPU do Windows conta por tique de 15,6 ms e erra por dezenas de pontos numa carga periódica; os ciclos são exatos.
+// The Windows CPU clock counts in 15.6 ms ticks and is off by dozens of points on a periodic load; cycles are exact.
 static unsigned long long CpuCycles() { ULONG64 cycles = 0; QueryProcessCycleTime(GetCurrentProcess(), &cycles); return cycles; }
 
 extern "C" BOOL WINAPI K32GetProcessMemoryInfo(HANDLE, void*, DWORD);
@@ -55,7 +55,7 @@ static double PrivateMb() {
     return counters.privateUsage / 1048576.0;
 }
 
-// O RTSS entra em todo jogo, mesmo sem limitar, então o framepacer tem precedência quando está presente.
+// RTSS gets into every game, even without limiting, so framepacer takes precedence when present.
 static const wchar_t* LimiterName() {
     if (GetModuleHandleW(L"framepacer.dll")) return L"framepacer";
     if (!GetModuleHandleW(L"RTSSHooks64.dll")) return L"None detected";
@@ -97,7 +97,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     const BOOL dark = TRUE; DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     SetFullscreen(window, full);
     SetForegroundWindow(window);
-    // O Windows recusa o pedido quando outro programa acabou de receber entrada; restaurar a janela sempre a traz para a frente.
+    // Windows refuses the request when another program just received input; restoring the window always brings it to the front.
     if (GetForegroundWindow() != window) { ShowWindow(window, SW_MINIMIZE); ShowWindow(window, SW_RESTORE); }
 
     PresentTrace trace;
@@ -110,7 +110,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     const long long start = Now(), end = seconds > 0 ? start + static_cast<long long>(seconds * Frequency) : LLONG_MAX;
     long long nextUpdate = 0; double lastCpu = CpuSeconds(); long long lastCpuAt = start; double cpuPercent = 0;
     size_t count = 0, runFrames = 0, unfocused = 0; long long runStart = start; RunInfo run;
-    // CPU só da parte medida: a criação do dispositivo e o aquecimento não são do limitador.
+    // CPU of the measured part only: device creation and warmup are not the limiter's.
     const long long measureFrom = start + static_cast<long long>(warmup * Frequency);
     unsigned long long measuredCycles = 0, measuredTsc = 0;
     for (bool running = true; running && Now() < end; count++) {
@@ -139,7 +139,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
             screen.Update(history.Summarize(5), run);
         }
         screen.Draw(scenario == Scenario::Gpu ? Workload::OverdrawLayers : 0);
-        // A espera completa o trabalho sorteado contando o desenho acima, então o gráfico não altera a carga.
+        // The wait completes the drawn amount of work counting the drawing above, so the chart does not change the load.
         const double workMs = workload.NextMs(Ms(f.input - runStart) / 1000);
         for (const long long until = f.input + static_cast<long long>(workMs * Frequency / 1000); Now() < until;) YieldProcessor();
         f.presentCall = Now();

@@ -1,4 +1,4 @@
-//! Localiza o RivaTuner Statistics Server instalado e o mantém aberto.
+//! Finds the installed RivaTuner Statistics Server and keeps it open.
 
 use crate::win::{from_wide, wide};
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ impl Installation {
         let (key, value) = (wide(r"SOFTWARE\Unwinder\RTSS"), wide("InstallDir"));
         let mut buffer = [0u16; 1024];
         let mut size = size_of_val(&buffer) as u32;
-        // SAFETY: `size` informa os bytes de `buffer`, que vive até o fim da chamada.
+        // SAFETY: `size` gives the bytes of `buffer`, which lives until the call ends.
         let status = unsafe {
             RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, null_mut(), buffer.as_mut_ptr().cast(), &mut size)
         };
@@ -44,13 +44,13 @@ impl Installation {
     }
 }
 
-/// A janela do RTSS existe mesmo escondida na bandeja; nula com ele fechado.
+/// The RTSS window exists even when hidden in the tray; null when RTSS is closed.
 pub fn rtss_window() -> HWND {
     ["RTSS", "RivaTuner Statistics Server"].into_iter().map(window_titled).find(|window| !window.is_null()).unwrap_or(null_mut())
 }
 
 fn window_titled(title: &str) -> HWND {
-    // SAFETY: o título termina em zero e vive até o fim da chamada.
+    // SAFETY: the title ends in zero and lives until the call ends.
     unsafe { FindWindowW(null(), wide(title).as_ptr()) }
 }
 
@@ -60,7 +60,7 @@ pub fn open_page(url: &str) {
 
 fn open(target: &str, directory: Option<&str>, show: i32) {
     let (verb, target, directory) = (wide("open"), wide(target), directory.map(wide));
-    // SAFETY: todos os textos terminam em zero e vivem até o fim da chamada.
+    // SAFETY: all the texts end in zero and live until the call ends.
     unsafe {
         ShellExecuteW(null_mut(), verb.as_ptr(), target.as_ptr(), null(), directory.as_ref().map_or(null(), |d| d.as_ptr()), show);
     }

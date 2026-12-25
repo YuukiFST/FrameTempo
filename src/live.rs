@@ -1,4 +1,4 @@
-//! Lê a memória compartilhada do RTSS (RTSSSharedMemory.h do SDK, formato v2.5 em diante).
+//! Reads the RTSS shared memory (RTSSSharedMemory.h in the SDK, format v2.5 onwards).
 
 use crate::win::{from_ansi, wide};
 use windows_sys::Win32::Foundation::CloseHandle;
@@ -7,7 +7,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount;
 
 const SIGNATURE: u32 = 0x5254_5353; // 'RTSS'
 const MINIMUM_VERSION: u32 = 0x0002_0005;
-/// Antes dela o RTSS não publica o tempo de trabalho do jogo.
+/// Before it RTSS does not publish the game's work time.
 const WORK_VERSION: u32 = 0x0002_0015;
 const NAME: usize = 4;
 const NAME_LENGTH: usize = 260;
@@ -17,7 +17,7 @@ const FRAMES: usize = 276;
 const FRAMETIMES: usize = 924;
 const FRAMETIME_COUNT: usize = 1024;
 const FRAMETIME_POSITION: usize = 5020;
-/// Quadros resumidos em cada barra da tela. Divide `FRAMETIME_COUNT`, para as barras andarem sem mudar de valor.
+/// Frames summed up in each bar on screen. Divides `FRAMETIME_COUNT`, so the bars move without changing value.
 const BLOCK: usize = 16;
 const SIMULATION_START: usize = 0x2418;
 const PRESENT_START: usize = 0x2438;
@@ -28,14 +28,14 @@ pub struct LiveGame {
     pub executable: String,
     pub process_id: u32,
     pub fps: f64,
-    /// Trabalho do jogo no último quadro; `None` quando o driver não informa.
+    /// The game's work in the last frame; `None` when the driver does not report it.
     pub work_ms: Option<f64>,
-    /// O quadro mais demorado de cada grupo de `BLOCK` quadros, do mais antigo ao mais recente, em milissegundos.
+    /// The slowest frame of each group of `BLOCK` frames, oldest to newest, in milliseconds.
     pub slowest_ms: Vec<f64>,
     entry: usize,
 }
 
-/// O mapeamento só existe enquanto o RTSS está aberto, e um RTSS reaberto cria outro: quem usa reabre quando não vê jogos.
+/// The mapping only exists while RTSS is open, and a reopened RTSS creates another: callers reopen it when they see no games.
 pub struct SharedMemory {
     base: *const u8,
     len: usize,
@@ -43,8 +43,8 @@ pub struct SharedMemory {
 
 impl SharedMemory {
     pub fn open() -> Option<Self> {
-        // SAFETY: só leitura; o nome termina em zero, e `VirtualQuery` informa o tamanho real da região mapeada.
-        // A região continua válida depois de fechar o identificador.
+        // SAFETY: read-only; the name ends in zero, and `VirtualQuery` gives the real size of the mapped region.
+        // The region stays valid after the handle is closed.
         unsafe {
             let mapping = OpenFileMappingW(FILE_MAP_READ, 0, wide("RTSSSharedMemoryV2").as_ptr());
             if mapping.is_null() {
@@ -61,7 +61,7 @@ impl SharedMemory {
         }
     }
 
-    /// Os programas 3D que apresentaram quadros há pouco.
+    /// The 3D programs that presented frames recently.
     pub fn games(&self) -> Vec<LiveGame> {
         if self.u32(0) != SIGNATURE || self.u32(4) < MINIMUM_VERSION {
             return Vec::new();
@@ -77,7 +77,7 @@ impl SharedMemory {
         }
         let (start, end) = (self.u32(entry + TIME0), self.u32(entry + TIME1));
         let elapsed = end.wrapping_sub(start);
-        // SAFETY: só lê o relógio do sistema.
+        // SAFETY: only reads the system clock.
         let age = unsafe { GetTickCount() }.wrapping_sub(end) as i32;
         if start == 0 || elapsed == 0 || age > STALE_AFTER_MS {
             return None;
@@ -96,7 +96,7 @@ impl SharedMemory {
         })
     }
 
-    /// O grupo que ainda está sendo gravado mistura quadros novos e velhos, então fica de fora.
+    /// The group still being written mixes new and old frames, so it is left out.
     fn slowest_frames(&self, entry: usize) -> Vec<f64> {
         const BLOCKS: usize = FRAMETIME_COUNT / BLOCK;
         let current = self.u32(entry + FRAMETIME_POSITION) as usize % FRAMETIME_COUNT / BLOCK;
@@ -108,15 +108,15 @@ impl SharedMemory {
             .collect()
     }
 
-    /// Quando o último quadro começou e quanto o jogo trabalhou nele, até o Present, sem a espera do limitador.
-    /// O RTSS obtém esses marcadores do driver da NVIDIA; em outras placas os campos ficam zerados.
+    /// When the last frame started and how long the game worked on it, up to Present, without the limiter's wait.
+    /// RTSS gets these markers from the NVIDIA driver; on other cards the fields stay zero.
     fn work(&self, entry: usize) -> Option<(u64, f64)> {
         if self.u32(4) < WORK_VERSION {
             return None;
         }
         let start: u64 = self.read(entry + SIMULATION_START);
         let present: u64 = self.read(entry + PRESENT_START);
-        // O jogo grava enquanto lemos: um início que mudou no meio mistura dois quadros.
+        // The game writes while we read: a start that changed midway mixes two frames.
         let is_torn = start != self.read::<u64>(entry + SIMULATION_START);
         (!is_torn && start != 0 && present > start).then(|| (start, (present - start) as f64 / 1000.0))
     }
@@ -125,25 +125,25 @@ impl SharedMemory {
         self.read(offset)
     }
 
-    /// Fora do mapeamento devolve zero, que os leitores já tratam como campo vazio.
+    /// Outside the mapping it returns zero, which readers already treat as an empty field.
     fn read<T: Copy + Default>(&self, offset: usize) -> T {
         if offset + size_of::<T>() > self.len {
             return T::default();
         }
-        // SAFETY: o intervalo está dentro da região mapeada, que vive tanto quanto `self`, e T é um inteiro.
-        // Volátil porque o RTSS escreve ao mesmo tempo.
+        // SAFETY: the range is inside the mapped region, which lives as long as `self`, and T is an integer.
+        // Volatile because RTSS writes at the same time.
         unsafe { self.base.add(offset).cast::<T>().read_volatile() }
     }
 }
 
 impl Drop for SharedMemory {
     fn drop(&mut self) {
-        // SAFETY: `base` veio de `MapViewOfFile` e ninguém guarda ponteiros para dentro da região.
+        // SAFETY: `base` came from `MapViewOfFile` and nobody keeps pointers into the region.
         unsafe { UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.base.cast_mut().cast() }) };
     }
 }
 
-/// Acompanha um jogo e entrega o trabalho de cada quadro uma vez só.
+/// Follows a game and hands over each frame's work only once.
 pub struct WorkProbe {
     entry: usize,
     process_id: u32,
@@ -155,8 +155,8 @@ impl WorkProbe {
         Self { entry: game.entry, process_id: game.process_id, last_start: 0 }
     }
 
-    /// A parte dos últimos `seconds` de quadros que passou de `ratio` vezes o tempo previsto, contando também o tempo da
-    /// placa de vídeo. Vale em qualquer placa.
+    /// The share of the last `seconds` of frames that took more than `ratio` times the expected time, graphics card time
+    /// included. Works on any card.
     pub fn late_share(&self, memory: &SharedMemory, target_ms: f64, seconds: f64, ratio: f64) -> Option<f64> {
         if memory.u32(self.entry) != self.process_id {
             return None;
@@ -170,7 +170,7 @@ impl WorkProbe {
         Some(late as f64 / count as f64)
     }
 
-    /// `None` quando ainda não há um quadro novo.
+    /// `None` while there is no new frame.
     pub fn new_frame_ms(&mut self, memory: &SharedMemory) -> Option<f64> {
         let (start, ms) = memory.work(self.entry)?;
         if start == self.last_start || memory.u32(self.entry) != self.process_id {
