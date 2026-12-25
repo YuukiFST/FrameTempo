@@ -2,11 +2,11 @@
 
 🟢 better, 🔴 worse. Measured with the included benchmark on a Ryzen 5 5500 and an RTX 3060.
 
-## Unreleased
+## 1.4.0 - 2026-12-25
 
 Async, now on our own engine, at 240 FPS:
 
-| | Situation | 1.3.0 | Unreleased | |
+| | Situation | 1.3.0 | 1.4.0 | |
 |---|---|--:|--:|---|
 | Latency to the screen | Graphics card at its limit | 38.7 ms | 11.7 ms | 🟢 -70% |
 | Latency to the screen | Steady load | 2.5 ms | 2.5 ms | equal |
