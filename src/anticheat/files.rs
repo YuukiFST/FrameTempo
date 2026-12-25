@@ -21,7 +21,7 @@ pub struct Install {
     root: PathBuf,
     /// The name of the folder inside `steamapps\common`, and `steamapps` itself.
     pub steam: Option<(String, PathBuf)>,
-    /// The folders above a root that was only guessed. Other programs live there, so only their direct entries count.
+    /// The folders above the root, which may be the real one. Other programs live there, so only their direct entries count.
     above: Vec<PathBuf>,
 }
 
@@ -37,16 +37,40 @@ impl Install {
             let steamapps = root.parent()?.parent()?.to_owned();
             return Some(Self { root: root.to_path_buf(), steam: Some((name, steamapps)), above: Vec::new() });
         }
-        let is_in_library = |folder: &&&Path| folder.parent().is_some_and(is_library);
-        if let Some(root) = folders.iter().rev().find(|folder| has_store_marker(folder)).or_else(|| folders.iter().find(is_in_library)) {
-            return Some(Self { root: root.to_path_buf(), steam: None, above: Vec::new() });
-        }
-
-        // Unreal keeps the executable in `<root>\<project>\Binaries\Win64`.
-        let unreal = folders.iter().rposition(|folder| name_of(folder) == "binaries").map(|binaries| binaries + 2);
-        let root = unreal.or_else(|| folders.iter().position(|folder| !ENGINE_FOLDERS.contains(&name_of(folder).as_str())));
+        let root = folders
+            .iter()
+            .rposition(|folder| has_store_marker(folder))
+            .or_else(|| folders.iter().position(|folder| folder.parent().is_some_and(is_library)))
+            // Unreal keeps the executable in `<root>\<project>\Binaries\Win64`.
+            .or_else(|| folders.iter().rposition(|folder| name_of(folder) == "binaries").map(|binaries| binaries + 2))
+            .or_else(|| folders.iter().position(|folder| !ENGINE_FOLDERS.contains(&name_of(folder).as_str())));
         let root = root.unwrap_or(usize::MAX).min(folders.len() - 1);
-        Some(Self { root: folders[root].to_owned(), steam: None, above: folders[root + 1..].iter().map(|folder| folder.to_path_buf()).collect() })
+        let above = folders[root + 1..].iter().filter(|folder| !is_library(folder)).map(|folder| folder.to_path_buf()).collect();
+        Some(Self { root: folders[root].to_owned(), steam: None, above })
+    }
+
+    /// GOG sells without DRM and lists the programs of each game, so a listed program is known and any other is not.
+    pub fn inspect_gog(&self, executable: &Path) -> Verdict {
+        let (Ok(entries), Ok(program)) = (fs::read_dir(&self.root), executable.strip_prefix(&self.root)) else { return UNREADABLE };
+        let program = format!("\"{}\"", program.to_string_lossy().to_lowercase().replace('\\', "/"));
+        let mut verdict = Verdict::Unknown;
+        for entry in entries {
+            let Ok(entry) = entry else { return UNREADABLE };
+            let name = lowercase_name(&entry);
+            let Some(game) = name.strip_prefix("goggame-").and_then(|name| name.strip_suffix(".info")) else { continue };
+            if signatures::GOG_ONLINE_GAMES.contains(&game) {
+                return ONLINE_GAME;
+            }
+            let Ok(info) = fs::read(entry.path()) else { return UNREADABLE };
+            let info = String::from_utf8_lossy(&info).to_lowercase().replace(r"\\", "/");
+            if !info.contains("\"gameid\"") {
+                return UNREADABLE;
+            }
+            if info.contains(&program) {
+                verdict = Verdict::Clean;
+            }
+        }
+        verdict
     }
 
     pub fn inspect(&self) -> Verdict {

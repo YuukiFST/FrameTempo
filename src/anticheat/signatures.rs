@@ -249,6 +249,10 @@ const ONLINE_GAMES: [&str; 23] = [
     "lineage",
 ];
 
+/// The numbers of GOG's games with no single-player mode, from `catalog.gog.com`: GWENT, Wolfenstein: Enemy Territory,
+/// Screencheat, Söldner, Clone Carnage and The Past Within.
+pub const GOG_ONLINE_GAMES: [&str; 6] = ["1971477531", "1126166849", "1207666493", "2118717843", "1159146122", "1273071930"];
+
 /// The anticheat a file, folder, module or service name belongs to.
 pub fn owner(name: &str) -> Option<&'static str> {
     let find = |table: &Table, matches: fn(&str, &str) -> bool| table.iter().find(|(pattern, _)| matches(name, pattern)).map(|&(_, anticheat)| anticheat);

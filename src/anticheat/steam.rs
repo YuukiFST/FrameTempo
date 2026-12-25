@@ -6,6 +6,7 @@ use crate::win::{from_wide, wide};
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA1_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 
 const SINGLE_FILE_MAGIC: u32 = 0x0756_4429;
@@ -14,8 +15,8 @@ const SHARD_COUNT: u32 = 256;
 const SHARD_HEADER: usize = 44;
 /// The hash in front of the data of each game.
 const SHA1: usize = 20;
-/// The fields of an entry of the single file between its size and its data.
-const SINGLE_ENTRY_HEADER: usize = 60;
+/// The fields of an entry of the single file between its size and that hash.
+const SINGLE_ENTRY_HEADER: usize = 40;
 const LARGEST_ENTRY: u32 = 64 << 20;
 
 const SINGLE_PLAYER: u32 = 2;
@@ -23,9 +24,13 @@ const VALVE_ANTI_CHEAT: u32 = 8;
 const MMO: u32 = 20;
 const ONLINE_PVP: u32 = 36;
 const PVP: u32 = 49;
+/// Cross-platform multiplayer, online co-op, LAN PvP and LAN co-op.
+const PLAYED_OVER_A_NETWORK: [u32; 4] = [27, 38, 47, 48];
 const MULTIPLAYER: u32 = 1;
-/// Co-op, and its online, shared-screen and LAN kinds.
-const COOP: [u32; 4] = [9, 38, 39, 48];
+const COOP: u32 = 9;
+/// Shared screen, and its PvP and co-op kinds.
+const SHARED_SCREEN: [u32; 3] = [24, 37, 39];
+const IN_APP_PURCHASES: u32 = 35;
 
 struct StoreInfo {
     categories: Vec<u32>,
@@ -39,15 +44,8 @@ pub fn inspect(folder: &str, steamapps: &Path) -> Verdict {
     let Some(cache) = steam_directory().map(|steam| steam.join("appcache")) else {
         return Verdict::Doubt("Steam's folder wasn't found");
     };
-    let mut verdict = Verdict::Clean;
-    for app in apps {
-        match store_info(app, &cache).map_or(Verdict::Doubt("Steam's data about it can't be read"), |info| info.verdict()) {
-            Verdict::Clean => {}
-            Verdict::Protected(anticheat) => return Verdict::Protected(anticheat),
-            doubt => verdict = doubt,
-        }
-    }
-    verdict
+    let verdict_of = |app| store_info(app, &cache).map_or(Verdict::Doubt("Steam's data about it can't be read"), |info| info.verdict());
+    apps.into_iter().map(verdict_of).max().unwrap_or(Verdict::Unknown)
 }
 
 impl StoreInfo {
@@ -59,11 +57,18 @@ impl StoreInfo {
             Verdict::Doubt("Steam mentions an anticheat")
         } else if [MMO, ONLINE_PVP, PVP].into_iter().any(has) {
             Verdict::Doubt("Played online against others")
-        } else if has(MULTIPLAYER) && !COOP.into_iter().any(has) {
-            // Some games, Counter-Strike 2 among them, say no more than this about playing against others.
+        } else if PLAYED_OVER_A_NETWORK.into_iter().any(has) {
             Verdict::Doubt("Played with others")
+        } else if has(IN_APP_PURCHASES) {
+            // Wuthering Waves and Blue Archive are online, and this is all that sets them apart from a single-player game.
+            Verdict::Doubt("Sells items while you play")
         } else if !has(SINGLE_PLAYER) {
             Verdict::Doubt("Not a single-player game")
+        } else if SHARED_SCREEN.into_iter().any(has) {
+            Verdict::Unknown
+        } else if has(MULTIPLAYER) || has(COOP) {
+            // Some games, Monster Hunter: World among them, say no more than this about playing online.
+            Verdict::Doubt("Played with others")
         } else {
             Verdict::Clean
         }
@@ -80,7 +85,8 @@ fn apps_installed_in(folder: &str, steamapps: &Path) -> Option<Vec<u32>> {
         let manifest = fs::read(entry.path()).ok()?;
         let manifest = String::from_utf8_lossy(&manifest);
         let installed_in = manifest.lines().find_map(|line| line.trim().strip_prefix("\"installdir\""))?.trim().trim_matches('"');
-        if installed_in.to_lowercase() == folder.to_lowercase() {
+        // Some games are installed in a folder inside the one of another.
+        if installed_in.split(['\\', '/']).next()?.to_lowercase() == folder.to_lowercase() {
             apps.push(app.parse().ok()?);
         }
     }
@@ -107,20 +113,20 @@ fn from_shard(app: u32, shards: &Path) -> Option<StoreInfo> {
     let shard = shard_of(app);
     let file = fs::read(shards.join(format!("appinfo_{shard:02x}.vdf"))).ok()?;
     let mut header = Reader(file.get(..SHARD_HEADER)?);
-    let [magic, _universe, index, count, apps, index_size, _string_count, strings_size, data_size] = header.u32s()?;
+    let [magic, _universe, index, count, apps, index_size, string_count, strings_size, data_size] = header.u32s()?;
     if magic != SHARD_MAGIC || index != shard || count != SHARD_COUNT {
         return None;
     }
     let mut body = Reader(&file[SHARD_HEADER..]);
     let mut entries = Reader(body.take(index_size as usize)?);
-    let strings = split_strings(body.take(strings_size as usize)?);
+    let strings = split_strings(body.take(strings_size as usize)?, string_count)?;
     let data = body.take(data_size as usize)?;
     for _ in 0..apps {
         let [entry_app, offset, size, summary_size] = entries.u32s()?;
         entries.take(summary_size as usize)?;
         if entry_app == app {
             let entry = data.get(offset as usize..)?.get(..size as usize)?;
-            return parse(entry.get(SHA1..)?, &strings);
+            return parse(verified(entry)?, &strings);
         }
     }
     None
@@ -159,10 +165,10 @@ fn from_single_file(app: u32, path: &Path) -> Option<StoreInfo> {
         let mut entry = vec![0; size as usize];
         file.read_exact(&mut entry).ok()?;
         file.seek(SeekFrom::Start(u64::from(strings_high) << 32 | u64::from(strings_low))).ok()?;
-        let [_string_count] = read_u32s(&mut file)?;
+        let [string_count] = read_u32s(&mut file)?;
         let mut strings = Vec::new();
         file.read_to_end(&mut strings).ok()?;
-        return parse(entry.get(SINGLE_ENTRY_HEADER..)?, &split_strings(&strings));
+        return parse(verified(entry.get(SINGLE_ENTRY_HEADER..)?)?, &split_strings(&strings, string_count)?);
     }
 }
 
@@ -176,8 +182,20 @@ fn read_u32s<const N: usize>(source: &mut impl Read) -> Option<[u32; N]> {
     Some(values)
 }
 
-fn split_strings(table: &[u8]) -> Vec<&[u8]> {
-    table.split(|&byte| byte == 0).collect()
+/// `None` when the table is cut short, which could turn one category into another.
+fn split_strings(table: &[u8], count: u32) -> Option<Vec<&[u8]>> {
+    let strings: Vec<&[u8]> = table.split(|&byte| byte == 0).collect();
+    // The last piece is what follows the last zero.
+    (strings.len() > count as usize).then_some(strings)
+}
+
+/// The data that follows its own SHA-1, or `None` when they don't match.
+fn verified(entry: &[u8]) -> Option<&[u8]> {
+    let (expected, data) = entry.split_at_checked(SHA1)?;
+    let mut hash = [0; SHA1];
+    // SAFETY: each size is the one of its slice, and there is no key.
+    let status = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, std::ptr::null(), 0, data.as_ptr(), data.len() as u32, hash.as_mut_ptr(), SHA1 as u32) };
+    (status == 0 && hash == expected).then_some(data)
 }
 
 /// Reads the binary KeyValues of one game. `None` if anything is out of place or the categories are missing.
@@ -209,11 +227,12 @@ fn parse(data: &[u8], strings: &[&[u8]]) -> Option<StoreInfo> {
         if path == CATEGORIES {
             info.categories.push(std::str::from_utf8(key).ok()?.strip_prefix("category_")?.parse().ok()?);
         }
+        info.mentions_anticheat |= signatures::mentions_anticheat(&String::from_utf8_lossy(key).to_lowercase());
         match kind {
             MAP => path.push(key),
             TEXT => {
                 let text = String::from_utf8_lossy(data.text()?).to_lowercase();
-                info.mentions_anticheat |= signatures::mentions_anticheat(&text) || signatures::owner(&text).is_some();
+                info.mentions_anticheat |= signatures::mentions_anticheat(&text) || text.split(['\\', '/']).any(|name| signatures::owner(name).is_some());
             }
             INTEGER | FLOAT | POINTER | COLOR => drop(data.take(4)?),
             UNSIGNED_64 | SIGNED_64 => drop(data.take(8)?),

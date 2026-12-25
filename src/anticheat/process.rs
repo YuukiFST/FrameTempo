@@ -1,11 +1,14 @@
-//! Looks at the open game and at the services running on the PC, with the least access that answers each question.
+//! Looks at the open game and at the services and programs running on the PC, with the least access that answers each question.
 
 use super::{Verdict, signatures};
 use crate::win::from_wide;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_BAD_LENGTH, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE,
+    TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW, OpenSCManagerW, SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_ENUMERATE_SERVICE,
     SERVICE_ACTIVE, SERVICE_DRIVER, SERVICE_WIN32,
@@ -135,23 +138,50 @@ fn module_snapshot(process_id: u32) -> Option<Handle> {
 }
 
 /// An anticheat that is running may look at every program on the PC, not only at its own game.
-pub fn inspect_services() -> Verdict {
+pub fn inspect_running() -> Verdict {
     let Some(services) = running_services() else { return Verdict::Doubt("Windows won't list the running services") };
-    let is_running = |anticheat: &str| services.iter().any(|service| signatures::owner(service) == Some(anticheat));
+    let Some(programs) = running_programs() else { return Verdict::Doubt("Windows won't list the running programs") };
+    let names = || services.iter().chain(&programs);
+    let is_running = |anticheat: &str| names().any(|name| signatures::owner(name) == Some(anticheat));
     // PunkBuster's service starts with Windows and does nothing until one of its games opens.
-    let is_anticheat = |service: &String| match signatures::owner(service) {
+    let is_anticheat = |name: &String| match signatures::owner(name) {
         Some(anticheat) => anticheat != signatures::PUNKBUSTER,
-        None => signatures::mentions_anticheat(service),
+        None => signatures::mentions_anticheat(name),
     };
     if is_running(signatures::VANGUARD) {
         Verdict::Doubt("Vanguard is running on this PC")
     } else if is_running(signatures::FACEIT) {
         Verdict::Doubt("FACEIT's anticheat is running on this PC")
-    } else if services.iter().any(is_anticheat) {
+    } else if names().any(is_anticheat) {
         Verdict::Doubt("An anticheat is running on this PC")
+    } else if programs.iter().any(|program| signatures::protected_game(program).is_some()) {
+        Verdict::Doubt("A game with an anticheat is open")
     } else {
         Verdict::Clean
     }
+}
+
+/// The names of the open programs, in lowercase. Some anticheats run without a service, as GameGuard does.
+fn running_programs() -> Option<Vec<String>> {
+    // SAFETY: no pointers are involved.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let snapshot = Handle(snapshot);
+    // SAFETY: the structure is plain data and carries its own size, as the API requires.
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..unsafe { std::mem::zeroed() } };
+    let mut names = Vec::new();
+    // SAFETY: the snapshot is open and `entry` lives until each call ends.
+    let mut has_entry = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
+    while has_entry {
+        names.push(from_wide(&entry.szExeFile).to_lowercase());
+        // SAFETY: as above.
+        has_entry = unsafe { Process32NextW(snapshot.0, &mut entry) } != 0;
+    }
+    // SAFETY: only reads the error of the last call.
+    let is_complete = unsafe { GetLastError() } == ERROR_NO_MORE_FILES;
+    is_complete.then_some(names)
 }
 
 struct ServiceManager(SC_HANDLE);
