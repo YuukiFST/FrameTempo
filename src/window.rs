@@ -3,8 +3,10 @@
 use crate::app::{App, MODES};
 use crate::buttons::{ButtonState, draw_button};
 use crate::controls::*;
-use crate::paint::{CONTROL, FOREGROUND, PANEL, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
-use crate::view::{draw_game_row, draw_window};
+use crate::dial::{DIAL_DRAGGED, DIAL_PRESSED, DIAL_RELEASED, draw_dial};
+use crate::frame::{HEIGHT, WIDTH, frame_message, remove_title_bar};
+use crate::paint::{CANVAS, FOREGROUND, Rect, Theme, buffered, invalidate, permanent_brush, start_gdi_plus};
+use crate::view::{draw_game_tile, draw_window};
 use crate::win::{from_wide, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
@@ -21,8 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const TITLE: &str = "FrameTempo";
 const CLASS: &str = "FrameTempoWindow";
-const SIZE: (f32, f32) = (900.0, 640.0);
-const MINIMUM_SIZE: (f32, f32) = (800.0, 580.0);
+const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const LIVE_TIMER: usize = 1;
 const TUNE_TIMER: usize = 2;
 const LIVE_MS: u32 = 200;
@@ -90,18 +91,20 @@ fn create_window() -> HWND {
             ..std::mem::zeroed()
         };
         RegisterClassExW(&definition);
-        let (width, height) = ((SIZE.0 * scale) as i32, (SIZE.1 * scale) as i32);
+        let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         let mut work = RECT::default();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0);
         let (x, y) = (work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - height) / 2);
-        let window = CreateWindowExW(0, class.as_ptr(), wide(TITLE).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y.max(work.top), width, height, null_mut(), null_mut(), instance, null());
+        let window = CreateWindowExW(0, class.as_ptr(), wide(TITLE).as_ptr(), STYLE, x, y.max(work.top), width, height, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
         DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), size_of::<i32>() as u32);
+
+        remove_title_bar(window);
 
         let theme = Rc::new(Theme::new(scale));
         THEME.set(theme.clone());
         let refresh_rate = refresh_rate();
-        let controls = Controls::create(window, &theme, &MODES.map(|(_, label, _)| label));
+        let controls = Controls::create(window, &theme, &MODES.map(|(_, label, description)| (label, description)));
         let games = controls.games;
         let mut app = App::new(window, controls, theme, refresh_rate);
         app.connect();
@@ -123,10 +126,16 @@ fn create_window() -> HWND {
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: os ponteiros em `lparam` são os que o Windows documenta para cada mensagem, válidos durante ela.
     unsafe {
+        if let Some(result) = frame_message(window, message, wparam, lparam, theme().scale) {
+            return result;
+        }
         match message {
             WM_COMMAND => command(window, wparam as u32 & 0xFFFF, (wparam as u32) >> 16),
             WM_NOTIFY => {
                 let header = &*(lparam as *const NMHDR);
+                if header.code == NM_CUSTOMDRAW && header.idFrom == DIAL_ID as usize {
+                    return paint_dial(&*(lparam as *const NMCUSTOMDRAW));
+                }
                 if header.code == NM_CUSTOMDRAW && header.idFrom != 0 {
                     return paint_button(&*(lparam as *const NMCUSTOMDRAW));
                 }
@@ -135,12 +144,26 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 paint_row(&*(lparam as *const DRAWITEMSTRUCT));
                 return 1;
             }
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return control_background(message, wparam as HDC),
+            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return control_background(wparam as HDC),
             WM_PAINT => paint_window(window),
             WM_ERASEBKGND => return 1,
-            WM_LBUTTONDOWN => {
-                let (x, y) = (lparam as i16, (lparam >> 16) as i16);
-                with_app(|app| app.focus_field_at(f32::from(x), f32::from(y)));
+            DIAL_PRESSED | DIAL_DRAGGED => {
+                let (x, y) = (f32::from(lparam as i16), f32::from((lparam >> 16) as i16));
+                let is_dragging = with_app(|app| {
+                    if message == DIAL_PRESSED {
+                        return app.press_dial(x, y);
+                    }
+                    app.drag_dial(x, y);
+                    true
+                });
+                return LRESULT::from(is_dragging == Some(true));
+            }
+            DIAL_RELEASED => {
+                with_app(App::release_dial);
+            }
+            WM_HSCROLL => {
+                let is_done = wparam as u32 & 0xFFFF == TB_ENDTRACK;
+                with_app(|app| if is_done { app.release_dial() } else { app.turn_dial_by_keyboard() });
             }
             WM_TIMER if wparam == LIVE_TIMER => {
                 if let Some(is_live) = with_app(App::show_live_stats) {
@@ -158,22 +181,18 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             }
             WM_SIZE => {
                 SetTimer(window, LIVE_TIMER, LIVE_MS, None);
-                with_app(App::relayout);
             }
             WM_ACTIVATE if wparam as u32 & 0xFFFF != WA_INACTIVE => {
                 with_app(App::reload_from_disk);
                 return DefWindowProcW(window, message, wparam, lparam);
             }
-            WM_GETMINMAXINFO => {
-                let scale = theme().scale;
-                (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = windows_sys::Win32::Foundation::POINT { x: (MINIMUM_SIZE.0 * scale) as i32, y: (MINIMUM_SIZE.1 * scale) as i32 };
-            }
             WM_DPICHANGED => {
-                let theme = Rc::new(Theme::new((wparam & 0xFFFF) as f32 / 96.0));
+                let scale = (wparam & 0xFFFF) as f32 / 96.0;
+                let theme = Rc::new(Theme::new(scale));
                 THEME.set(theme.clone());
                 with_app(|app| app.change_theme(theme));
                 let area = &*(lparam as *const RECT);
-                SetWindowPos(window, null_mut(), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowPos(window, null_mut(), area.left, area.top, (WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32, SWP_NOZORDER | SWP_NOACTIVATE);
                 with_app(App::relayout);
             }
             WM_DESTROY => PostQuitMessage(0),
@@ -185,16 +204,12 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
 
 fn command(window: HWND, id: u32, code: u32) {
     match (id, code) {
-        (FILTER, EN_CHANGE) => {
-            with_app(App::fill_list);
-            // SAFETY: só consulta um controle desta janela.
-            invalidate(unsafe { GetDlgItem(window, FILTER as i32) }, None);
+        (FPS, EN_CHANGE) => {
+            with_app(|app| app.fit_limit());
         }
         (FPS, EN_KILLFOCUS) => {
             with_app(App::commit_fps);
-            invalidate(window, None);
         }
-        (FILTER | FPS, EN_SETFOCUS | EN_KILLFOCUS) => invalidate(window, None),
         (GAMES, LBN_SELCHANGE) => {
             with_app(|app| app.select_row(send(app.list(), LB_GETCURSEL, 0, 0) as usize));
         }
@@ -240,7 +255,7 @@ fn press_enter() {
         FPS => {
             with_app(App::commit_fps);
         }
-        FILTER | GAMES | 0 => {}
+        GAMES | DIAL_ID | 0 => {}
         _ => {
             send(focused, BM_CLICK, 0, 0);
         }
@@ -287,7 +302,7 @@ fn paint_row(item: &DRAWITEMSTRUCT) {
     let is_selected = item.itemState & ODS_SELECTED != 0;
     let has_focus = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
     let painted = with_app(|app| {
-        buffered(item.hDC, item.rcItem, &theme, |p| draw_game_row(p, area, app, item.itemID as usize, is_selected, has_focus));
+        buffered(item.hDC, item.rcItem, &theme, |p| draw_game_tile(p, area, app, item.itemID as usize, is_selected, has_focus));
     });
     if painted.is_none() {
         invalidate(item.hwndItem, None);
@@ -300,13 +315,12 @@ fn paint_button(draw: &NMCUSTOMDRAW) -> LRESULT {
     }
     let button = draw.hdr.hwndFrom;
     let has = |flag: u32| draw.uItemState & flag != 0;
-    const HIDES_FOCUS: isize = UISF_HIDEFOCUS as isize;
     let state = ButtonState {
         is_hot: has(CDIS_HOT),
         is_pressed: has(CDIS_SELECTED),
         is_enabled: !has(CDIS_DISABLED),
         is_marked: is_marked(button),
-        shows_focus: has(CDIS_FOCUS) && send(button, WM_QUERYUISTATE, 0, 0) & HIDES_FOCUS == 0,
+        shows_focus: has(CDIS_FOCUS) && shows_focus_rings(button),
     };
     let theme = theme();
     let area = to_dips(&draw.rc, theme.scale);
@@ -314,16 +328,43 @@ fn paint_button(draw: &NMCUSTOMDRAW) -> LRESULT {
     CDRF_SKIPDEFAULT as LRESULT
 }
 
-fn control_background(message: u32, dc: HDC) -> LRESULT {
+fn shows_focus_rings(control: HWND) -> bool {
+    send(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
+}
+
+fn paint_dial(draw: &NMCUSTOMDRAW) -> LRESULT {
+    if draw.dwDrawStage != CDDS_PREPAINT {
+        return CDRF_DODEFAULT as LRESULT;
+    }
+    let dial = draw.hdr.hwndFrom;
+    let mut area = RECT::default();
+    // SAFETY: a área vive até o fim da chamada, e o foco é só consultado.
+    let shows_focus = unsafe {
+        GetClientRect(dial, &mut area);
+        GetFocus() == dial && shows_focus_rings(dial)
+    };
+    let theme = theme();
+    let painted = with_app(|app| {
+        if app.is_connected() {
+            buffered(draw.hdc, area, &theme, |p| draw_dial(p, to_dips(&area, theme.scale), &app.dial_face(shows_focus)));
+        }
+    });
+    if painted.is_none() {
+        invalidate(dial, None);
+    }
+    CDRF_SKIPDEFAULT as LRESULT
+}
+
+fn control_background(dc: HDC) -> LRESULT {
     thread_local! {
-        static BRUSHES: (HBRUSH, HBRUSH) = (permanent_brush(CONTROL), permanent_brush(PANEL));
+        static BACKGROUND: HBRUSH = permanent_brush(CANVAS);
     }
     // SAFETY: `dc` é o do controle, válido durante a mensagem.
     unsafe {
         SetTextColor(dc, FOREGROUND.gdi());
-        SetBkColor(dc, CONTROL.gdi());
+        SetBkColor(dc, CANVAS.gdi());
     }
-    BRUSHES.with(|&(edit, list)| if message == WM_CTLCOLORLISTBOX { list } else { edit }) as LRESULT
+    BACKGROUND.with(|&brush| brush) as LRESULT
 }
 
 fn to_dips(area: &RECT, scale: f32) -> Rect {
@@ -350,7 +391,7 @@ fn ask_for_file(window: HWND) -> Option<String> {
         };
         GetOpenFileNameW(&mut dialog) != 0
     };
-    has_chosen.then(|| from_wide(&path).rsplit('\\').next().unwrap_or_default().to_owned())
+    has_chosen.then(|| from_wide(&path))
 }
 
 /// Oferece os jogos já abertos e, para os outros, a escolha do executável.

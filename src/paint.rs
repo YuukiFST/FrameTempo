@@ -1,29 +1,32 @@
 //! Desenho da interface: texto pelo GDI e formas suavizadas pelo GDI+, sem carregar o driver de vídeo.
 //! As medidas são em DIPs (1/96 de polegada); a escala da tela entra só aqui.
 
-use crate::win::wide;
+use crate::win::{from_wide, wide};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Graphics::GdiPlus::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Color(u32);
 
-pub const CANVAS: Color = Color(0x0B0C0E);
-/// A barra lateral e os painéis.
-pub const PANEL: Color = Color(0x131417);
-pub const CONTROL: Color = Color(0x1C1E22);
-pub const HOVER: Color = Color(0x26292E);
-pub const BORDER: Color = Color(0x30343A);
-/// A chave desligada, que precisa se destacar do painel.
-pub const TRACK: Color = Color(0x666B74);
-pub const FOREGROUND: Color = Color(0xECEDEE);
-pub const MUTED: Color = Color(0x9A9FA8);
-pub const DISABLED: Color = Color(0x5C6068);
-pub const ACCENT: Color = Color(0x4CC38A);
-pub const ACCENT_HOVER: Color = Color(0x6BD3A0);
-pub const DANGER: Color = Color(0xFF8080);
+pub const CANVAS: Color = Color(0x0C0B0A);
+pub const CONTROL: Color = Color(0x181715);
+pub const HOVER: Color = Color(0x24221F);
+pub const SELECTED: Color = Color(0x2F2D2A);
+/// Os riscos do mostrador acima do limite.
+pub const TICK_OFF: Color = Color(0x3D3A36);
+/// A chave desligada, que precisa se destacar do fundo.
+pub const TRACK: Color = Color(0x6B665F);
+pub const FOREGROUND: Color = Color(0xF2F0EC);
+pub const MUTED: Color = Color(0xAAA49C);
+pub const DISABLED: Color = Color(0x5F5B56);
+pub const ACCENT: Color = Color(0xFFB23E);
+pub const ACCENT_HOVER: Color = Color(0xFFC46A);
+pub const DANGER: Color = Color(0xFF8A7A);
+/// O vermelho que o Windows usa no botão de fechar.
+pub const CLOSE_HOVER: Color = Color(0xC42B1C);
 
 impl Color {
     pub fn gdi(self) -> u32 {
@@ -74,24 +77,27 @@ impl Rect {
 pub enum Font {
     Small,
     Body,
+    BodyStrong,
     Title,
-    /// O limite, o valor mais importante da tela.
-    Field,
     Readout,
+    /// O limite, o valor mais importante da tela.
+    Limit,
+    /// O limite com casas decimais, que não caberia no mostrador.
+    LongLimit,
     Icon,
+    FrameIcon,
 }
 
 #[derive(Clone, Copy)]
 pub enum Align {
     Left,
     Center,
-    Right,
 }
 
 /// O que muda com a escala da tela.
 pub struct Theme {
     pub scale: f32,
-    fonts: [HFONT; 6],
+    fonts: [HFONT; 9],
 }
 
 impl Theme {
@@ -103,14 +109,19 @@ impl Theme {
                     u32::from(CLIP_DEFAULT_PRECIS), u32::from(quality), u32::from(DEFAULT_PITCH), wide(name).as_ptr())
             }
         };
+        // Só o Windows 11 tem a versão desenhada para tamanhos grandes.
+        let display = if is_installed("Segoe UI Variable Display") { "Segoe UI Variable Display" } else { "Segoe UI" };
         Self { scale, fonts: [
                 font("Segoe UI", 13.0, FW_NORMAL, CLEARTYPE_QUALITY),
                 font("Segoe UI", 14.0, FW_NORMAL, CLEARTYPE_QUALITY),
-                font("Segoe UI", 20.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                font("Segoe UI", 20.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
-                font("Segoe UI", 24.0, FW_NORMAL, CLEARTYPE_QUALITY),
+                font("Segoe UI", 14.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
+                font(display, 22.0, FW_SEMIBOLD, CLEARTYPE_QUALITY),
+                font(display, 32.0, FW_BOLD, ANTIALIASED_QUALITY),
+                font(display, 96.0, FW_BOLD, ANTIALIASED_QUALITY),
+                font(display, 48.0, FW_BOLD, ANTIALIASED_QUALITY),
                 // Traços finos ganhariam bordas coloridas com o ClearType.
-                font("Segoe MDL2 Assets", 14.0, FW_NORMAL, ANTIALIASED_QUALITY),
+                font("Segoe MDL2 Assets", 16.0, FW_NORMAL, ANTIALIASED_QUALITY),
+                font("Segoe MDL2 Assets", 10.0, FW_NORMAL, ANTIALIASED_QUALITY),
             ] }
     }
 
@@ -119,6 +130,14 @@ impl Theme {
     }
 
     pub fn text_width(&self, text: &str, font: Font) -> f32 {
+        self.text_size(text, font).0
+    }
+
+    pub fn line_height(&self, font: Font) -> f32 {
+        self.text_size("0", font).1
+    }
+
+    fn text_size(&self, text: &str, font: Font) -> (f32, f32) {
         let text: Vec<u16> = text.encode_utf16().collect();
         let mut size = SIZE { cx: 0, cy: 0 };
         // SAFETY: o contexto da tela é devolvido no fim, com a fonte original de volta.
@@ -129,7 +148,7 @@ impl Theme {
             SelectObject(dc, previous);
             ReleaseDC(null_mut(), dc);
         }
-        size.cx as f32 / self.scale
+        (size.cx as f32 / self.scale, size.cy as f32 / self.scale)
     }
 }
 
@@ -139,6 +158,22 @@ impl Drop for Theme {
             // SAFETY: as fontes são deste tema, e nenhum contexto fica com elas selecionadas.
             unsafe { DeleteObject(font) };
         }
+    }
+}
+
+/// O GDI troca em silêncio uma fonte que falta por outra qualquer.
+fn is_installed(font: &str) -> bool {
+    // SAFETY: a fonte de teste é liberada depois de sair do contexto, que é devolvido no fim.
+    unsafe {
+        let dc = GetDC(null_mut());
+        let probe = CreateFontW(0, 0, 0, 0, 0, 0, 0, 0, u32::from(DEFAULT_CHARSET), 0, 0, 0, 0, wide(font).as_ptr());
+        let previous = SelectObject(dc, probe);
+        let mut found = [0u16; LF_FACESIZE as usize];
+        GetTextFaceW(dc, found.len() as i32, found.as_mut_ptr());
+        SelectObject(dc, previous);
+        DeleteObject(probe);
+        ReleaseDC(null_mut(), dc);
+        from_wide(&found).eq_ignore_ascii_case(font)
     }
 }
 
@@ -196,12 +231,7 @@ impl Painter<'_> {
     }
 
     pub fn round(&self, area: Rect, radius: f32, color: Color) {
-        self.with_round_path(area, radius, |path| unsafe {
-            let mut brush = null_mut();
-            GdipCreateSolidFill(color.argb(), &mut brush);
-            GdipFillPath(self.graphics, brush.cast(), path);
-            GdipDeleteBrush(brush.cast());
-        });
+        self.with_round_path(area, radius, |path| self.fill_path(path, color.argb()));
     }
 
     pub fn ring(&self, area: Rect, radius: f32, width: f32, color: Color) {
@@ -222,20 +252,36 @@ impl Painter<'_> {
         }
     }
 
-    pub fn dashed_line(&self, from: (f32, f32), to: (f32, f32), color: Color) {
+    /// Uma reta com as pontas redondas.
+    pub fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
         let ((x1, y1), (x2, y2)) = (self.point(from.0, from.1), self.point(to.0, to.1));
-        self.with_pen(color, 1.0, |pen| unsafe {
-            GdipSetPenDashStyle(pen, DashStyleDash);
+        self.with_pen(color, width, |pen| unsafe {
+            GdipSetPenStartCap(pen, LineCapRound);
+            GdipSetPenEndCap(pen, LineCapRound);
             GdipDrawLine(self.graphics, pen, x1, y1, x2, y2);
         });
     }
 
-    pub fn polyline(&self, points: impl Iterator<Item = (f32, f32)>, width: f32, color: Color) {
-        let points: Vec<PointF> = points.map(|(x, y)| self.point(x, y)).map(|(X, Y)| PointF { X, Y }).collect();
-        self.with_pen(color, width, |pen| unsafe {
-            GdipSetPenLineJoin(pen, LineJoinRound);
-            GdipDrawLines(self.graphics, pen, points.as_ptr(), points.len() as i32);
-        });
+    pub fn icon(&self, icon: HICON, area: Rect) {
+        let area = self.pixels(area);
+        unsafe {
+            GdipFlush(self.graphics, FlushIntentionFlush);
+            DrawIconEx(self.dc, area.left, area.top, icon, area.right - area.left, area.bottom - area.top, 0, null_mut(), DI_NORMAL);
+        }
+    }
+
+    /// Apaga em parte o que já foi desenhado, deixando a cor do fundo passar.
+    pub fn veil(&self, area: Rect, color: Color, opacity: u8) {
+        self.with_round_path(area, 0.5, |path| self.fill_path(path, u32::from(opacity) << 24 | color.0));
+    }
+
+    fn fill_path(&self, path: *mut GpPath, argb: u32) {
+        unsafe {
+            let mut brush = null_mut();
+            GdipCreateSolidFill(argb, &mut brush);
+            GdipFillPath(self.graphics, brush.cast(), path);
+            GdipDeleteBrush(brush.cast());
+        }
     }
 
     /// Uma linha, centrada na altura de `area` e cortada com reticências se não couber.
@@ -243,7 +289,6 @@ impl Painter<'_> {
         let align = match align {
             Align::Left => DT_LEFT,
             Align::Center => DT_CENTER,
-            Align::Right => DT_RIGHT,
         };
         self.draw_text(text, self.pixels(area), font, color, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }

@@ -14,21 +14,17 @@ const NAME_LENGTH: usize = 260;
 const TIME0: usize = 268;
 const TIME1: usize = 272;
 const FRAMES: usize = 276;
-const FRAMETIMES: usize = 924;
-const FRAMETIME_COUNT: usize = 1024;
-const FRAMETIME_POSITION: usize = 5020;
 const SIMULATION_START: usize = 0x2418;
 const PRESENT_START: usize = 0x2438;
 const STALE_AFTER_MS: i32 = 2500;
 
 pub struct LiveGame {
+    pub path: String,
     pub executable: String,
     pub process_id: u32,
     pub fps: f64,
     /// Trabalho do jogo no último quadro; `None` quando o driver não informa.
     pub work_ms: Option<f64>,
-    /// Do quadro mais antigo ao mais recente.
-    pub frametimes_ms: Vec<f64>,
     entry: usize,
 }
 
@@ -81,18 +77,13 @@ impl SharedMemory {
         }
 
         let path: Vec<u8> = (0..NAME_LENGTH).map(|i| self.read(entry + NAME + i)).collect();
-        let oldest = self.u32(entry + FRAMETIME_POSITION) as usize;
-        let frametimes_ms = (0..FRAMETIME_COUNT)
-            .map(|i| self.u32(entry + FRAMETIMES + 4 * ((oldest + i) % FRAMETIME_COUNT)))
-            .filter(|&microseconds| microseconds != 0)
-            .map(|microseconds| f64::from(microseconds) / 1000.0)
-            .collect();
+        let path = from_ansi(&path);
         Some(LiveGame {
-            executable: from_ansi(&path).rsplit('\\').next().unwrap_or_default().to_owned(),
+            executable: path.rsplit('\\').next().unwrap_or_default().to_owned(),
+            path,
             process_id,
             fps: 1000.0 * f64::from(self.u32(entry + FRAMES)) / f64::from(elapsed),
             work_ms: self.work(entry).map(|(_, ms)| ms),
-            frametimes_ms,
             entry,
         })
     }

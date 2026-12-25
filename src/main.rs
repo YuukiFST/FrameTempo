@@ -5,6 +5,9 @@
 mod app;
 mod buttons;
 mod controls;
+mod dial;
+mod frame;
+mod icons;
 mod installation;
 mod layout;
 mod live;

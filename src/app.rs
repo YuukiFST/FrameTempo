@@ -1,8 +1,10 @@
 //! O estado do programa e o que cada ação do usuário faz com ele. Nada aqui abre janelas modais.
 
 use crate::controls::Controls;
+use crate::dial::DialRange;
+use crate::icons::Icons;
 use crate::installation::Installation;
-use crate::layout::{Content, Layout};
+use crate::layout::{Content, ICON, Layout};
 use crate::live::{LiveGame, SharedMemory};
 use crate::paint::{Theme, invalidate};
 use crate::profiles::{GLOBAL, Profiles};
@@ -12,6 +14,9 @@ use crate::tuning::AutoTuner;
 use crate::win::{Error, Result};
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
+
+mod turning;
 
 const MINIMUM_FPS: f64 = 1.0;
 const MAXIMUM_FPS: f64 = 1000.0;
@@ -82,19 +87,24 @@ pub struct App {
     remembered: RememberedLimits,
     refresh_rate: f64,
     games: Vec<Game>,
-    /// Índices de `games` que passam pelo filtro, na ordem da lista.
-    rows: Vec<usize>,
+    icons: Icons,
+    dial_range: DialRange,
+    /// O limite enquanto o mostrador gira: cada gravação custa um quadro lento ao jogo, então só a última conta.
+    turning: Option<f64>,
     selected: usize,
     pub hovered_row: Option<usize>,
     pub layout: Layout,
     pub readings: Readings,
-    pub fps_error: Option<String>,
+    has_fps_error: bool,
     pub notice: Option<Notice>,
 }
 
 impl App {
     pub fn new(window: HWND, controls: Controls, theme: Rc<Theme>, refresh_rate: f64) -> Self {
         Self {
+            icons: Icons::new(icon_pixels(&theme)),
+            dial_range: DialRange::for_refresh_rate(refresh_rate),
+            turning: None,
             window,
             controls,
             theme,
@@ -104,12 +114,11 @@ impl App {
             remembered: RememberedLimits::load(),
             refresh_rate,
             games: Vec::new(),
-            rows: Vec::new(),
             selected: 0,
             hovered_row: None,
             layout: Layout::default(),
             readings: Readings::default(),
-            fps_error: None,
+            has_fps_error: false,
             notice: None,
         }
     }
@@ -142,31 +151,12 @@ impl App {
         &self.games[self.selected]
     }
 
-    pub fn game_in_row(&self, row: usize) -> Option<&Game> {
-        self.games.get(*self.rows.get(row)?)
+    pub fn games(&self) -> &[Game] {
+        &self.games
     }
 
-    pub fn is_filter_focused(&self) -> bool {
-        self.controls.has_focus(self.controls.filter)
-    }
-
-    pub fn is_fps_focused(&self) -> bool {
-        self.controls.has_focus(self.controls.fps)
-    }
-
-    /// O campo desenhado é maior que o controle do Windows dentro dele: um clique na borda também o foca.
-    pub fn focus_field_at(&self, x: f32, y: f32) {
-        let (x, y) = (x / self.theme.scale, y / self.theme.scale);
-        if self.layout.filter.contains(x, y) {
-            self.controls.focus(self.controls.filter);
-        } else if self.is_connected() && self.selected_game().settings.fps > 0.0 && self.layout.fps.contains(x, y) {
-            self.controls.focus(self.controls.fps);
-        }
-    }
-
-    pub fn mode_description(&self) -> &'static str {
-        let mode = self.selected_game().settings.mode;
-        MODES.iter().find(|(m, ..)| *m == mode).map_or("", |(_, _, description)| description)
+    pub fn icon_of(&self, game: &Game) -> Option<HICON> {
+        self.icons.find(&game.name)
     }
 
     // ---------- lista ----------
@@ -185,7 +175,11 @@ impl App {
             Err(error) => return self.report(&error),
         }
         self.selected = self.find(select).unwrap_or(0);
-        self.fill_list();
+        for game in &self.games {
+            self.icons.load(&game.name);
+        }
+        let titles: Vec<&str> = self.games.iter().map(Game::title).collect();
+        self.controls.fill_list(&titles, self.selected);
         self.show_settings();
         self.show_live_stats();
     }
@@ -198,16 +192,11 @@ impl App {
             .collect()
     }
 
-    pub fn fill_list(&mut self) {
-        let filter = self.controls.text(self.controls.filter).trim().to_lowercase();
-        self.rows = (0..self.games.len()).filter(|&i| self.games[i].title().to_lowercase().contains(&filter)).collect();
-        let titles: Vec<&str> = self.rows.iter().map(|&i| self.games[i].title()).collect();
-        self.controls.fill_list(&filter, &titles, self.rows.iter().position(|&i| i == self.selected));
-    }
-
     pub fn select_row(&mut self, row: usize) {
-        let Some(&index) = self.rows.get(row) else { return };
-        self.selected = index;
+        if row >= self.games.len() {
+            return;
+        }
+        self.selected = row;
         self.readings = Readings::default();
         self.show_settings();
         self.show_live_stats();
@@ -216,6 +205,8 @@ impl App {
     pub fn hover_row(&mut self, row: Option<usize>) {
         if self.hovered_row != row {
             self.hovered_row = row;
+            let game = row.and_then(|row| self.games.get(row));
+            self.controls.show_game_tip(&game.map_or_else(String::new, |game| format!("{}, {}", game.title(), game.summary())));
             invalidate(self.controls.games, None);
         }
     }
@@ -238,8 +229,10 @@ impl App {
         names
     }
 
-    pub fn add_game(&mut self, name: &str) {
-        self.controls.set_text(self.controls.filter, "");
+    /// `chosen` é o caminho de um arquivo ou só o nome de um jogo aberto.
+    pub fn add_game(&mut self, chosen: &str) {
+        let name = chosen.rsplit('\\').next().unwrap_or_default();
+        self.icons.learn(chosen);
         if self.find(name).is_none() {
             let added = self.create_profile(name);
             if let Err(error) = added {
@@ -266,7 +259,7 @@ impl App {
         match profiles.delete(&name) {
             Ok(backup) => {
                 self.reload(GLOBAL);
-                let text = format!("{title} was removed and now follows the \u{201C}All games\u{201D} limit.");
+                let text = format!("{title} was removed. It now follows the \u{201C}All games\u{201D} limit.");
                 self.show_notice(&text, NoticeAction::UndoRemoval { game: name, backup });
             }
             Err(error) => self.report(&error),
@@ -320,9 +313,8 @@ impl App {
         match parse_fps(&self.controls.text(self.controls.fps)) {
             Some(fps) => self.apply(settings.with_fps(fps)),
             None => {
-                let current = format_fps(settings.fps);
-                self.fps_error = Some(format!("Enter {MINIMUM_FPS} to {MAXIMUM_FPS}. The limit is still {current} FPS."));
-                self.relayout();
+                self.has_fps_error = true;
+                invalidate(self.controls.dial, None);
             }
         }
     }
@@ -333,7 +325,9 @@ impl App {
         let fps = if is_limited { game.settings.fps } else { self.last_limit_of(&game.name) };
         let mode = MODES.iter().position(|(mode, ..)| *mode == game.settings.mode);
         self.controls.show_settings(is_limited, &format_fps(fps), mode);
-        self.fps_error = None;
+        self.controls.show_on_dial(self.dial_range, fps);
+        self.turning = None;
+        self.has_fps_error = false;
         self.relayout();
     }
 
@@ -356,6 +350,12 @@ impl App {
         }
         running.sort_by(|a, b| b.fps.total_cmp(&a.fps));
 
+        for live in &running {
+            if let Some(index) = self.find(&live.executable) {
+                self.icons.learn(&live.path);
+                self.icons.load(&self.games[index].name);
+            }
+        }
         let mut has_changed = false;
         for game in &mut self.games {
             let is_running = !game.is_global() && running.iter().any(|live| live.executable.eq_ignore_ascii_case(&game.name));
@@ -372,11 +372,15 @@ impl App {
             running.into_iter().find(|live| live.executable.eq_ignore_ascii_case(&selected.name))
         };
         let (was_live, is_live) = (self.readings.is_live, live.is_some());
-        self.readings = Readings::new(selected, live, self.readings.work_ms);
+        let readings = Readings::new(selected, live);
+        // Num jogo estável os números quase não mudam, e redesenhar os mesmos gastaria CPU dele.
+        if readings != self.readings {
+            self.readings = readings;
+            self.invalidate_live();
+        }
         if was_live != is_live {
             self.relayout();
         }
-        self.invalidate_editor();
         is_live
     }
 
@@ -398,7 +402,7 @@ impl App {
             Ok(()) => game.settings.latency_cut = latency_cut,
             Err(error) => self.report(&error),
         }
-        self.invalidate_editor();
+        self.invalidate_live();
     }
 
     // ---------- avisos e arranjo ----------
@@ -434,31 +438,37 @@ impl App {
 
     pub fn change_theme(&mut self, theme: Rc<Theme>) {
         self.controls.change_theme(&theme);
+        self.icons.change_size(icon_pixels(&theme));
+        for game in &self.games {
+            self.icons.load(&game.name);
+        }
         self.theme = theme;
     }
 
     pub fn relayout(&mut self) {
-        let (width, height) = self.controls.client_size(self.window, self.theme.scale);
         let is_connected = self.is_connected();
         let content = Content {
             is_connected,
-            modes: &MODES.map(|(_, label, _)| label),
-            has_fps_error: self.fps_error.is_some(),
-            has_timeline: is_connected && self.selected_game().settings.can_cut_latency(),
+            title: if is_connected { self.selected_game().title() } else { "" },
+            mode_count: MODES.len(),
             notice: self.notice.as_ref().map(|notice| notice.action.label()),
         };
-        self.layout = Layout::new(width, height, &self.theme, &content);
+        self.layout = Layout::new(&self.theme, &content);
         let is_removable = is_connected && !self.selected_game().is_global();
+        let is_limited = is_connected && self.selected_game().settings.fps > 0.0;
         self.controls.mark_add(is_connected && self.games.len() == 1);
-        self.controls.arrange(&self.layout, &self.theme, is_connected, is_removable, self.readings.is_live);
+        self.controls.arrange(&self.layout, &self.theme, is_connected, is_limited, is_removable, self.readings.is_live);
         invalidate(self.window, None);
     }
 
-    fn invalidate_editor(&self) {
-        let mut area = self.layout.sidebar.to_pixels(self.theme.scale);
-        (area.left, area.right) = (area.right, i32::MAX / 2);
-        invalidate(self.window, Some(area));
+    fn invalidate_live(&self) {
+        invalidate(self.window, Some(self.layout.side.to_pixels(self.theme.scale)));
+        invalidate(self.controls.dial, None);
     }
+}
+
+fn icon_pixels(theme: &Theme) -> i32 {
+    (ICON * theme.scale).round() as i32
 }
 
 /// Aceita vírgula ou ponto e até três casas, como o RTSS guarda.
