@@ -6,6 +6,7 @@ mod d3d11;
 mod dxgi;
 mod gpu;
 mod pacer;
+mod present;
 mod reserve;
 mod shared;
 

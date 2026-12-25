@@ -1,15 +1,11 @@
-//! Puts the pacer around every Present that goes through DXGI: Direct3D 10, 11 and 12.
+//! Finds the frames that go to the screen through DXGI: Direct3D 10, 11 and 12.
 
-use crate::clock::{MS, now};
 use crate::d3d11::D3D11Timeline;
 use crate::gpu::Timeline;
-use crate::pacer::Pacer;
+use crate::present::pace;
 use crate::shared::Api;
-use crate::{publish, wanted_period};
 use std::ffi::c_void;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -28,18 +24,6 @@ type Present1Call = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_vo
 
 static ORIGINAL_PRESENT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_PRESENT1: AtomicUsize = AtomicUsize::new(0);
-static PACED: Mutex<Option<Paced>> = Mutex::new(None);
-/// Set when the engine failed inside this game: from then on it only passes calls along.
-static IS_BROKEN: AtomicBool = AtomicBool::new(false);
-
-/// The swap chain being limited. A game can have others, such as a launcher's or a tool window's.
-struct Paced {
-    swap_chain: usize,
-    api: Api,
-    pacer: Pacer,
-    last_present: i64,
-}
-
 pub fn hook() -> windows::core::Result<()> {
     let table = swap_chain_functions()?;
     // SAFETY: the table belongs to dxgi.dll, which the engine keeps loaded, and each slot holds a function of the given type.
@@ -90,57 +74,19 @@ fn swap_chain_functions() -> windows::core::Result<*mut usize> {
 unsafe extern "system" fn present(swap_chain: *mut c_void, sync: u32, flags: u32) -> HRESULT {
     // SAFETY: the slot held this function before the hook.
     let original: PresentCall = unsafe { std::mem::transmute(ORIGINAL_PRESENT.load(Ordering::Acquire)) };
-    pace(swap_chain, flags, || unsafe { original(swap_chain, sync, flags) })
+    if flags & DXGI_PRESENT_TEST.0 != 0 {
+        return unsafe { original(swap_chain, sync, flags) };
+    }
+    pace(swap_chain as usize, || follow(swap_chain), || unsafe { original(swap_chain, sync, flags) })
 }
 
 unsafe extern "system" fn present1(swap_chain: *mut c_void, sync: u32, flags: u32, parameters: *const c_void) -> HRESULT {
     // SAFETY: as in `present`.
     let original: Present1Call = unsafe { std::mem::transmute(ORIGINAL_PRESENT1.load(Ordering::Acquire)) };
-    pace(swap_chain, flags, || unsafe { original(swap_chain, sync, flags, parameters) })
-}
-
-fn pace(swap_chain: *mut c_void, flags: u32, original: impl Fn() -> HRESULT) -> HRESULT {
-    if flags & DXGI_PRESENT_TEST.0 != 0 || IS_BROKEN.load(Ordering::Relaxed) {
-        return original();
+    if flags & DXGI_PRESENT_TEST.0 != 0 {
+        return unsafe { original(swap_chain, sync, flags, parameters) };
     }
-    // Taken only when one Present happens inside another or two swap chains present at once.
-    let Ok(mut paced) = PACED.try_lock() else { return original() };
-    let period = wanted_period();
-    if !guarded(|| before(&mut paced, swap_chain, period)) {
-        return original();
-    }
-    let result = original();
-    guarded(|| {
-        if let Some(paced) = &mut *paced {
-            publish(paced.api, &paced.pacer.after_present(period));
-        }
-        true
-    });
-    result
-}
-
-/// A failure of ours must not take the game with it.
-fn guarded(step: impl FnOnce() -> bool) -> bool {
-    catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|_| {
-        IS_BROKEN.store(true, Ordering::Relaxed);
-        false
-    })
-}
-
-/// Returns whether this is the swap chain being limited.
-fn before(paced: &mut Option<Paced>, swap_chain: *mut c_void, period: i64) -> bool {
-    /// How long the limited swap chain can go without a frame before another takes its place.
-    const ABANDONED: i64 = 500 * MS;
-    let id = swap_chain as usize;
-    let time = now();
-    if paced.as_ref().is_none_or(|paced| paced.swap_chain != id && time - paced.last_present > ABANDONED) {
-        let (api, timeline) = follow(swap_chain);
-        *paced = Some(Paced { swap_chain: id, api, pacer: Pacer::new(timeline), last_present: time });
-    }
-    let Some(paced) = paced.as_mut().filter(|paced| paced.swap_chain == id) else { return false };
-    paced.last_present = time;
-    paced.pacer.before_present(period);
-    true
+    pace(swap_chain as usize, || follow(swap_chain), || unsafe { original(swap_chain, sync, flags, parameters) })
 }
 
 fn follow(swap_chain: *mut c_void) -> (Api, Option<Box<dyn Timeline>>) {
