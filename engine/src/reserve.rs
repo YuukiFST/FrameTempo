@@ -18,10 +18,9 @@ const FOLLOWS: [f64; 3] = [0.05, 0.4, 0.9];
 const LARGEST_STEP: f64 = MS as f64;
 /// A frame this late is still not visible as a late one.
 const HARMLESS_LATE: i64 = 450 * US;
-/// Front edge sync, which sets aside the whole period, still delivers on time a frame that exceeds it by this much.
-const HIDDEN_LATE: i64 = 500 * US;
-/// Fewer rare frames than this in the window are an accident, not something the game does.
-const MINIMUM_RARE: u32 = 2;
+/// How much latency on every frame is worth one late frame fewer per frame. A rare spike is hidden only when that costs less:
+/// one that shows up once in 200 frames can cost up to 15 ms.
+const LATE_PRICE: f64 = 3000.0 * MS as f64;
 
 /// Forecasts the work of the next frame and remembers how far it missed.
 struct Forecast {
@@ -56,31 +55,29 @@ impl Forecast {
     }
 
     fn reserve(&self, period: i64) -> i64 {
-        let expected = self.expected as i64;
-        // Rare spikes that still fit in the period: front edge sync hides them, so the engine has to hide them too.
-        let largest_hidden = ((period + HIDDEN_LATE - expected - LOWEST) / BIN).clamp(0, BINS as i64) as usize;
+        let after = |bin: usize| self.expected as i64 + LOWEST + (bin as i64 + 1) * BIN;
         let uncovered = (f64::from(self.seen) * (1.0 - COVERED)) as u32;
-        let (mut above, mut hidden, mut spike, mut covered) = (0, 0, None, BINS - 1);
-        for bin in (0..BINS).rev() {
-            let count = u32::from(self.counts[bin]);
-            if count == 0 {
-                continue;
-            }
-            above += count;
-            if bin < largest_hidden {
-                hidden += count;
-                if spike.is_none() && hidden >= MINIMUM_RARE {
-                    spike = Some(bin);
-                }
-            }
-            if above > uncovered {
-                covered = bin;
+        let mut above = 0;
+        let covered = (0..BINS).rev().find(|&bin| {
+            above += u32::from(self.counts[bin]);
+            above > uncovered
+        });
+        let usual = (after(covered.unwrap_or(BINS - 1)) + ALLOWANCE).clamp(0, period);
+
+        // From hiding every spike down to hiding none, which leaves `late` frames out.
+        let cost = |reserve: i64, late: u32| reserve as f64 + LATE_PRICE * f64::from(late) / f64::from(self.seen);
+        let (mut late, mut best) = (0, (f64::MAX, usual));
+        for bin in (0..BINS).rev().filter(|&bin| self.counts[bin] > 0) {
+            let hidden = after(bin) - HARMLESS_LATE;
+            if hidden <= usual {
                 break;
             }
+            if hidden <= period && cost(hidden, late) < best.0 {
+                best = (cost(hidden, late), hidden);
+            }
+            late += u32::from(self.counts[bin]);
         }
-        let after = |bin: usize| expected + LOWEST + (bin as i64 + 1) * BIN;
-        let usual = after(covered) + ALLOWANCE;
-        spike.map_or(usual, |bin| usual.max(after(bin) - HARMLESS_LATE))
+        if cost(usual, late) <= best.0 { usual } else { best.1 }
     }
 }
 
@@ -109,7 +106,7 @@ impl Reserve {
         }
         let mut best = (f64::MAX, period);
         for (forecast, asked) in self.forecasts.iter().zip(&mut self.asked) {
-            let reserve = forecast.reserve(period).clamp(0, period);
+            let reserve = forecast.reserve(period);
             *asked = if *asked == 0.0 { reserve as f64 } else { *asked + SMOOTHING * (reserve as f64 - *asked) };
             if *asked < best.0 {
                 best = (*asked, reserve);
