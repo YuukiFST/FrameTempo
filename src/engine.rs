@@ -129,8 +129,9 @@ impl Engine {
     }
 
     /// Takes effect on the next frame. 0 removes the limit.
-    pub fn limit(&self, fps: f64) {
+    pub fn limit(&self, fps: f64, is_async: bool) {
         let period = if fps > 0.0 { 1e9 / fps } else { 0.0 };
+        self.shared().is_async.store(is_async.into(), Ordering::Relaxed);
         self.shared().period.store(period.to_bits(), Ordering::Relaxed);
     }
 

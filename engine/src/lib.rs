@@ -12,7 +12,7 @@ mod reserve;
 mod shared;
 mod vulkan;
 
-use pacer::Report;
+use pacer::{Limit, Report};
 use present::Api;
 use shared::{INTERVALS, MAGIC, Shared, VERSION, mapping_name};
 use std::ffi::c_void;
@@ -69,12 +69,14 @@ fn create_shared() -> Option<&'static Shared> {
     }
 }
 
-/// The time each frame should take, in nanoseconds; 0 means no limit.
-fn wanted_period() -> i64 {
+fn wanted_limit() -> Limit {
     const SHORTEST: f64 = 100_000.0;
     const LONGEST: f64 = 10_000_000_000.0;
     let period = SHARED.get().map_or(0.0, |shared| f64::from_bits(shared.period.load(Ordering::Relaxed)));
-    if (SHORTEST..=LONGEST).contains(&period) { period.round() as i64 } else { 0 }
+    Limit {
+        period: if (SHORTEST..=LONGEST).contains(&period) { period.round() as i64 } else { 0 },
+        is_async: SHARED.get().is_some_and(|shared| shared.is_async.load(Ordering::Relaxed) != 0),
+    }
 }
 
 fn publish(api: Api, report: &Report) {

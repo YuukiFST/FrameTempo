@@ -87,6 +87,15 @@ impl Queue {
     }
 }
 
+/// What the player asked for.
+#[derive(Clone, Copy)]
+pub struct Limit {
+    /// The time each frame should take, in nanoseconds; 0 means no limit.
+    pub period: i64,
+    /// Every frame leaves as soon as it is ready. Only the start of the next one waits.
+    pub is_async: bool,
+}
+
 /// What the last frame was like, for FrameTempo to show.
 pub struct Report {
     pub released: i64,
@@ -110,6 +119,8 @@ pub struct Pacer {
     /// When the last frame was due out, or left if it was late.
     released: Option<i64>,
     debt: i64,
+    /// When the last frame should have started, in async.
+    turn: i64,
     scheduled: i64,
     started: i64,
     reserved: i64,
@@ -130,6 +141,7 @@ impl Pacer {
             is_followed: false,
             released: None,
             debt: 0,
+            turn: 0,
             scheduled: 0,
             started: 0,
             reserved: 0,
@@ -142,9 +154,9 @@ impl Pacer {
         self.pending.clear();
     }
 
-    /// Holds the finished frame until its turn. `period` is in nanoseconds; 0 means no limit.
+    /// Holds the finished frame until its turn.
     /// Nothing but the wait's end may come between it and Present, or its duration would show up in the pace.
-    pub fn before_present(&mut self, period: i64) {
+    pub fn before_present(&mut self, Limit { period, is_async }: Limit) {
         self.ready = now();
         self.frame += 1;
         if period == 0 {
@@ -153,14 +165,14 @@ impl Pacer {
             return;
         }
         self.is_followed = self.follows(self.frame) && self.timeline.as_mut().is_some_and(|timeline| timeline.end(self.frame));
-        self.due = self.released.map(|last| last + period - self.debt.min((period as f64 * CATCH_UP) as i64));
+        self.due = self.released.filter(|_| !is_async).map(|last| last + period - self.debt.min((period as f64 * CATCH_UP) as i64));
         if let Some(due) = self.due.filter(|&due| self.ready < due) {
             self.waiter.until(due);
         }
     }
 
     /// Notes how the frame went and holds the next one, which has not read its input yet, until it is time to start it.
-    pub fn after_present(&mut self, period: i64) -> Report {
+    pub fn after_present(&mut self, Limit { period, is_async }: Limit) -> Report {
         if period == 0 {
             (self.released, self.started) = (None, 0);
             return Report { released: self.ready, latency: None, reserve: 0 };
@@ -168,7 +180,7 @@ impl Pacer {
         let due = self.due.unwrap_or(self.ready);
         let released = self.ready.max(due);
         if let Some(last) = self.released {
-            self.debt = (self.debt + released - last - period).clamp(0, LARGEST_DEBT * period);
+            self.debt = if is_async { 0 } else { (self.debt + released - last - period).clamp(0, LARGEST_DEBT * period) };
         }
         self.released = Some(released);
 
@@ -193,8 +205,11 @@ impl Pacer {
         self.reserved = self.reserve.next(period);
         let report = Report { released, latency, reserve: self.reserved };
 
-        let start = (released + period - self.reserved).max(self.queue.start(self.pending.len()));
         let returned = now();
+        // In async the turns keep the average, however long each frame takes. Time a slow frame lost stays lost.
+        self.turn = (self.turn + period).clamp(returned - period, returned + period);
+        let wanted = if is_async { self.turn } else { released + period - self.reserved };
+        let start = wanted.max(self.queue.start(self.pending.len()));
         // A wrong forecast of the card must not stop the game for longer than a frame of its own.
         let latest = returned + period.max(self.queue.interval as i64).min(100 * MS);
         let start = start.min(latest);

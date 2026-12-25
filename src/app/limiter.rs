@@ -102,7 +102,7 @@ impl App {
 
     pub(super) fn set_engine_limit(&self, game: &str, fps: f64) {
         for engine in self.routes.engines_of(game) {
-            engine.limit(fps);
+            engine.limit(fps, false);
         }
     }
 

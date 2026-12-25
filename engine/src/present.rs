@@ -2,8 +2,8 @@
 
 use crate::clock::{MS, now};
 use crate::gpu::Timeline;
-use crate::pacer::Pacer;
-use crate::{publish, vulkan, wanted_period};
+use crate::pacer::{Limit, Pacer};
+use crate::{publish, vulkan, wanted_limit};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, TryLockError};
@@ -43,8 +43,8 @@ pub fn pace<T>(swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn 
     }
     // Taken only when one Present happens inside another or two swap chains present at once.
     let Ok(mut paced) = PACED.try_lock() else { return original() };
-    let period = wanted_period();
-    if !guarded(|| before(&mut paced, swap_chain, follow, period)) {
+    let limit = wanted_limit();
+    if !guarded(|| before(&mut paced, swap_chain, follow, limit)) {
         // The limited one may be about to present on another thread.
         drop(paced);
         return original();
@@ -52,7 +52,7 @@ pub fn pace<T>(swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn 
     let result = original();
     guarded(|| {
         if let Some(paced) = &mut *paced {
-            publish(paced.api, &paced.pacer.after_present(period));
+            publish(paced.api, &paced.pacer.after_present(limit));
         }
         true
     });
@@ -115,11 +115,11 @@ fn guarded(step: impl FnOnce() -> bool) -> bool {
 }
 
 /// Returns whether this is the swap chain being limited.
-fn before(paced: &mut Option<Paced>, swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn Timeline>>), period: i64) -> bool {
+fn before(paced: &mut Option<Paced>, swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn Timeline>>), limit: Limit) -> bool {
     /// How long the limited swap chain can go without a frame before another takes its place.
     const ABANDONED: i64 = 500 * MS;
     let time = now();
-    if paced.as_ref().is_none_or(|paced| time - paced.last_present > ABANDONED.max(4 * period)) {
+    if paced.as_ref().is_none_or(|paced| time - paced.last_present > ABANDONED.max(4 * limit.period)) {
         let (api, timeline) = follow();
         IS_DRIVERS.store(api != Api::Vulkan && vulkan::is_driver_calling(), Ordering::Release);
         match paced {
@@ -136,6 +136,6 @@ fn before(paced: &mut Option<Paced>, swap_chain: usize, follow: impl FnOnce() ->
     }
     let Some(paced) = paced.as_mut().filter(|_| LIMITED.load(Ordering::Acquire) == swap_chain) else { return false };
     paced.last_present = time;
-    paced.pacer.before_present(period);
+    paced.pacer.before_present(limit);
     true
 }

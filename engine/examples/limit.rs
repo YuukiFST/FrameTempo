@@ -1,6 +1,7 @@
 //! Puts the engine in an open program, to develop it without the rest of FrameTempo.
 //! cargo run --release --example limit -- <executable> <fps> [<seconds> <fps>]...
 //! Each extra pair waits that long and then changes the limit. Prints the reserve and the latency once a second until the program closes.
+//! With ASYNC in the environment every frame leaves as soon as it is ready.
 
 #[path = "../../src/engine.rs"]
 #[allow(dead_code)]
@@ -34,13 +35,14 @@ fn main() {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    engine.limit(number(1).unwrap());
+    let is_async = std::env::var_os("ASYNC").is_some();
+    engine.limit(number(1).unwrap(), is_async);
     let started = Instant::now();
     let mut next = 2;
     while find(&arguments[0]) == Some(process) {
         if let (Some(seconds), Some(fps)) = (number(next), number(next + 1)) {
             if started.elapsed().as_secs_f64() >= seconds {
-                engine.limit(fps);
+                engine.limit(fps, is_async);
                 next += 2;
             }
         }
