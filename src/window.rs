@@ -203,6 +203,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 SetWindowPos(window, null_mut(), area.left, area.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 with_app(App::relayout);
             }
+            // Windows ends the program at shutdown without destroying the window.
+            WM_ENDSESSION if wparam != 0 => {
+                with_app(App::let_rtss_in_everywhere);
+            }
             WM_DESTROY => {
                 with_app(App::let_rtss_in_everywhere);
                 PostQuitMessage(0);

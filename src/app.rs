@@ -136,7 +136,7 @@ impl App {
         self.reload(GLOBAL);
         self.select(0);
         self.upgrade_outdated_profiles();
-        self.let_rtss_in_everywhere();
+        self.recover_taken_games();
         self.check_games();
         if crate::win::is_process_running("framepacer.exe") {
             self.show_notice("Close framepacer. Two limiters in the same game interfere with each other.", NoticeAction::Dismiss);
@@ -176,6 +176,7 @@ impl App {
         if self.is_connected() && self.drag.is_none() && !self.is_editing() {
             let selected = self.selected_game().name.clone();
             self.reload(&selected);
+            self.apply_to_engines();
         }
     }
 
@@ -386,6 +387,8 @@ impl App {
                 match restored {
                     Ok(()) => {
                         self.reload(&game);
+                        // The backup may come from when RTSS was kept out.
+                        self.keep_rtss_out(&game, false);
                         self.check_games();
                     }
                     Err(error) => self.report(&error),

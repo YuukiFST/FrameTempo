@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Memory::{
     FILE_MAP_READ, FILE_MAP_WRITE, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile, VirtualAllocEx, VirtualFreeEx,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateRemoteThread, LPTHREAD_START_ROUTINE, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_WRITE, WaitForSingleObject,
+    CreateRemoteThread, GetExitCodeThread, LPTHREAD_START_ROUTINE, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_WRITE, WaitForSingleObject,
 };
 
 #[path = "../engine/src/shared.rs"]
@@ -49,6 +49,7 @@ pub struct Engine {
 
 /// What the game did since the last frames read.
 pub struct EngineStats {
+    #[allow(dead_code)] // Only the engine's example shows it.
     pub frames: u32,
     /// Zero until the first limited frame.
     pub latency_ms: f64,
@@ -57,6 +58,15 @@ pub struct EngineStats {
 }
 
 impl Engine {
+    /// Whether the game has an engine of any version, even one that never started. It must not get another.
+    pub fn is_inside(process_id: u32) -> bool {
+        // SAFETY: the name ends in zero, and the handle is closed here.
+        unsafe {
+            let mapping = OpenFileMappingW(FILE_MAP_READ, 0, wide(&mapping_name(process_id)).as_ptr());
+            !mapping.is_null() && CloseHandle(mapping) != 0
+        }
+    }
+
     /// `None` while the game has no engine or it is still starting.
     pub fn open(process_id: u32) -> Option<Self> {
         // SAFETY: the name ends in zero, and the view stays valid after the handle is closed.
@@ -94,16 +104,25 @@ impl Engine {
             let load = GetProcAddress(GetModuleHandleW(wide("kernel32.dll").as_ptr()), c"LoadLibraryW".as_ptr().cast());
             let remote = VirtualAllocEx(process.0, null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
             if remote.is_null() || WriteProcessMemory(process.0, remote, path.as_ptr().cast(), size, null_mut()) == 0 {
-                return Err(Error::last_os("Could not reach the game"));
+                let error = Error::last_os("Could not reach the game");
+                VirtualFreeEx(process.0, remote, 0, MEM_RELEASE);
+                return Err(error);
             }
             let thread = CreateRemoteThread(process.0, null(), 0, std::mem::transmute::<FARPROC, LPTHREAD_START_ROUTINE>(load), remote, 0, null_mut());
             if thread.is_null() {
-                return Err(Error::last_os("Could not start the engine in the game"));
+                let error = Error::last_os("Could not start the engine in the game");
+                VirtualFreeEx(process.0, remote, 0, MEM_RELEASE);
+                return Err(error);
             }
             let thread = Handle(thread);
             // While the game may still read the path, it stays there: a few bytes lost are better than a crash.
             if WaitForSingleObject(thread.0, LOADING_MS) == 0 {
                 VirtualFreeEx(process.0, remote, 0, MEM_RELEASE);
+                // What LoadLibraryW returned, cut to 32 bits.
+                let mut module = 0;
+                if GetExitCodeThread(thread.0, &mut module) != 0 && module == 0 {
+                    return Err(Error("The game could not load FrameTempo's engine.".to_owned()));
+                }
             }
         }
         Ok(())
@@ -113,6 +132,11 @@ impl Engine {
     pub fn limit(&self, fps: f64) {
         let period = if fps > 0.0 { 1e9 / fps } else { 0.0 };
         self.shared().period.store(period.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The time of the last frame, on a clock every engine shares; 0 before the first one.
+    pub fn last_frame(&self) -> u64 {
+        self.shared().last_frame_ns.load(Ordering::Relaxed)
     }
 
     pub fn stats(&self) -> EngineStats {
