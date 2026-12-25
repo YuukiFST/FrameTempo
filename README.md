@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="96" alt="">
+
 # FrameTempo
 
 Limita o FPS de cada jogo que você escolher, inclusive dos jogos com anticheat em que o RTSS funciona.
@@ -5,7 +7,7 @@ Limita o FPS de cada jogo que você escolher, inclusive dos jogos com anticheat 
 ## Usar
 
 1. Instale o [RivaTuner Statistics Server](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/).
-2. Compile (veja abaixo), abra `dist\FrameTempo.exe` e aceite o pedido de administrador (os perfis do RTSS ficam em `Program Files`).
+2. Baixe o zip em [Releases](https://github.com/YuukiFST/FrameTempo/releases/latest), extraia, abra `FrameTempo.exe` e aceite o pedido de administrador (os perfis do RTSS ficam em `Program Files`).
 3. Clique em **Add game…** e escolha o `.exe`, ou abra o jogo e use **Running now**.
 4. Escolha o limite e jogue.
 
@@ -18,11 +20,11 @@ O FrameTempo lê do RTSS quanto o jogo trabalha em cada quadro e ajusta essa par
 
 - **Primeiro ajuste:** acontece uns 5 segundos depois de o jogo ganhar foco e custa um quadro de uns 40 ms, porque o RTSS relê o perfil.
   Depois disso, durante o jogo ele só muda se a cena pesar e os quadros atrasarem; o resto é gravado ao sair do jogo ou num carregamento.
-- **Só com placa NVIDIA:** nas outras o RTSS não recebe o tempo de trabalho, e o Precise limita sem reduzir a latência.
+- **Só com placa NVIDIA e um RTSS recente:** sem os dois o RTSS não informa o tempo de trabalho, e o Precise limita sem reduzir a latência.
 
 ## Comparar limitadores
 
-Abra `dist\FrameTempoBench.exe`: ele roda como um jogo e mostra ritmo, latência, gráficos e o limitador detectado.
+Abra `FrameTempoBench.exe`, que vem no mesmo zip: ele roda como um jogo e mostra ritmo, latência, gráficos e o limitador detectado.
 As teclas 1 a 4 trocam a carga e F11 alterna a tela cheia, que o framepacer exige para detectar o programa.
 
 Mediana de 3 rodadas intercaladas, Ryzen 5 5500 e RTX 3060.
