@@ -46,8 +46,12 @@ impl Queue {
 
     fn finish(&mut self, frame: u64, at: i64) {
         const SMOOTHING: f64 = 0.1;
+        /// Past both of these, the time went to a pause of the game. Taken for the card's, it would hold the next frames too.
+        const LARGEST_GROWTH: f64 = 4.0;
+        const PAUSE: f64 = 20.0 * MS as f64;
         if self.finished_frame > 0 && frame > self.finished_frame {
             let interval = (at - self.finished_at) as f64 / (frame - self.finished_frame) as f64;
+            let interval = if self.interval == 0.0 { interval } else { interval.min((LARGEST_GROWTH * self.interval).max(PAUSE)) };
             self.interval = if self.interval == 0.0 { interval } else { self.interval + SMOOTHING * (interval - self.interval) };
         }
         (self.finished_frame, self.finished_at) = (frame, at);
