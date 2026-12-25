@@ -82,6 +82,8 @@ pub struct Waiter {
     /// How late nearly every wake is, and the usual one, for when the ticks cannot be told.
     late: f64,
     typical_late: f64,
+    /// The share of the recent waits in `before` that were too short to sleep.
+    sleepless: f64,
 }
 
 // SAFETY: a timer handle can be used from any thread.
@@ -91,7 +93,7 @@ impl Waiter {
     pub fn new() -> Self {
         // SAFETY: an unnamed timer with default security.
         let timer = unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.ok();
-        Self { timer, ticks: Ticks { period: TICK, last: now(), spread: 100_000.0 }, late: 600_000.0, typical_late: 250_000.0 }
+        Self { timer, ticks: Ticks { period: TICK, last: now(), spread: 100_000.0 }, late: 600_000.0, typical_late: 250_000.0, sleepless: 0.0 }
     }
 
     /// Returns within a microsecond of `target`: sleeps for most of the time and spins the rest.
@@ -106,10 +108,21 @@ impl Waiter {
         }
     }
 
-    /// Sleeps without spinning and returns the moment the wait was for: just before `target`, by less than a tick.
+    /// Sleeps and returns the moment the wait was for: just before `target`, by less than a tick. In a game where
+    /// nearly every wait is too short to sleep it spins instead, for a while: the others gain too little from it.
     pub fn before(&mut self, target: i64) -> i64 {
+        const LONGEST_SPIN: i64 = 200 * US;
+        const SMOOTHING: f64 = 0.01;
+        const NEARLY_ALL: f64 = 0.85;
         if self.follows_ticks() {
-            self.sleep_to_tick(target);
+            let has_slept = self.sleep_to_tick(target);
+            self.sleepless += SMOOTHING * (f64::from(u8::from(!has_slept)) - self.sleepless);
+            if !has_slept && self.sleepless > NEARLY_ALL {
+                let end = target.min(now() + LONGEST_SPIN);
+                while now() < end {
+                    std::hint::spin_loop();
+                }
+            }
             return now();
         }
         self.sleep_until(target - self.typical_late as i64);
@@ -120,14 +133,17 @@ impl Waiter {
         self.ticks.spread < LARGEST_SPREAD
     }
 
-    fn sleep_to_tick(&mut self, latest: i64) {
+    /// Returns whether there was time to sleep.
+    fn sleep_to_tick(&mut self, latest: i64) -> bool {
         /// Windows misses about one in five ticks asked for from closer than this, and wakes on the following one.
         const CLOSEST: i64 = 400 * US;
         let tick = self.ticks.before(latest);
-        if tick - now() >= CLOSEST {
+        let has_time = tick - now() >= CLOSEST;
+        if has_time {
             // The timer goes off on the first tick after it is due, so it is due halfway from the one before.
             self.sleep_until(tick - (self.ticks.period / 2.0) as i64);
         }
+        has_time
     }
 
     fn sleep_until(&mut self, due: i64) {
