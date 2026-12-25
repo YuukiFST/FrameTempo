@@ -9,6 +9,7 @@ mod pacer;
 mod present;
 mod reserve;
 mod shared;
+mod vulkan;
 
 use pacer::Report;
 use shared::{Api, INTERVALS, MAGIC, Shared, VERSION, mapping_name};
@@ -47,6 +48,7 @@ fn start() {
     shared.version.store(VERSION, Ordering::Relaxed);
     // From here on FrameTempo can write the limit.
     shared.magic.store(MAGIC, Ordering::Release);
+    vulkan::hook();
 }
 
 fn create_shared() -> Option<&'static Shared> {
