@@ -2,6 +2,28 @@
 
 🟢 better, 🔴 worse. Measured with the included benchmark on a Ryzen 5 5500 and an RTX 3060.
 
+## Unreleased
+
+Games without an anticheat, on the new engine. Latency, pace and CPU as in the README:
+
+| | Situation | 1.2.1 | Now | |
+|---|---|--:|--:|---|
+| Slow frame when the limit changes | 240, 165 and 60 FPS | 48 ms | none | 🟢 |
+| Pace error on screen (p99) | Variable load, 240 FPS | 1.2 ms | 0.1 ms | 🟢 -90% |
+| Latency to the screen | Variable load, 165 FPS | 6.2 ms | 5.6 ms | 🟢 -0.6 ms |
+| Latency to the screen | Variable load, 240 FPS | 4.4 ms | 3.4 ms | 🟢 -1.0 ms |
+| Latency to the screen | Graphics card load, 165 FPS | 3.9 ms | 4.2 ms | 🔴 +0.3 ms |
+| Latency to the screen | Graphics card at its limit | 11.5 ms | 11.6 ms | 🔴 +0.1 ms |
+| Game CPU | Steady load, 165 FPS | 60% | 47% | 🟢 -13 points |
+| Game CPU | Steady load, 240 FPS | 98% | 68% | 🟢 -30 points |
+| Game CPU | Variable load, 165 FPS | 47% | 47% | equal |
+| Game CPU | Graphics card at its limit | 55% | 14% | 🟢 -41 points |
+| FrameTempo memory | Window open | 3.1 MB | 3.8 MB | 🔴 +0.7 MB |
+
+- Added: our own engine for Direct3D 11, Direct3D 12 and Vulkan games.
+- Added: anticheat check, and the limiter in use shown in the window.
+- Worse: a game on the engine has to be opened after FrameTempo.
+
 ## 1.2.1 - 2026-12-25
 
 Heavy match after a light menu:

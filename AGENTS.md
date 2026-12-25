@@ -1,6 +1,10 @@
 # FrameTempo
 
-Limits the FPS of each game by configuring RTSS from outside; nothing of ours enters the game, which keeps it usable where the anticheat accepts RTSS.
+Limits the FPS of each game in one of two ways, and the window shows which:
+
+- **Engine** (`engine/`, Precise mode only): our DLL inside games with no anticheat.
+- **RTSS from outside:** games with an anticheat, and any game in doubt. Nothing of ours enters them, and we never hide from an anticheat or work around one. `src/anticheat.rs` gives the verdict and `src/routes.rs` acts on it; only the verdict `Unknown` can be overruled by the player.
+
 Priorities, in order: steady FPS, latency, CPU. Optimize for people on 165 and 240 Hz monitors.
 `README.md` explains how it works, `DESIGN.md` rules the window. Everything in the repository is in English.
 
@@ -14,7 +18,7 @@ When a task is to improve FrameTempo or touches the limiter, work through these 
    - **RTSS:** its license says "You may not decompile, disassemble or otherwise reverse engineer this product". Keep REA to what a file shows without disassembly (`inspect-artifact`, `inspect-native-exports`), and learn the behavior from the SDK, the help files, the shared memory and measurements.
 2. **Find the gap:** the metric where one of them wins, by how much in the README tables, and the mechanism behind it. Rank the ideas by gain in steady FPS, then latency, then CPU.
 3. **Choose the design that wins, whatever it takes.** Changing the stack, rewriting a part and adding or downloading a dependency are approved in advance; take it from its official source and say why it is needed.
-   Code of ours inside the game is the one exception: it gives up the anticheat advantage, so bring the user the expected gain and the risk first.
+   The exception is anything that puts our code in more games than today, or loosens the anticheat check: bring the user the gain and the risk first.
 4. **Prove it** with the row of the table below that matches, after the user's yes. Keep the change only if it improves a metric without making a higher priority one worse.
 5. **Record it:** the changelog, and "Already settled" for what did not work.
 
@@ -31,11 +35,13 @@ Pick the one row that matches the change, run it once on the final code, and sto
 | Change | Measure | Time |
 |---|---|--:|
 | Docs, window, icons, text, scripts in `.perf` | Nothing: `cargo build --release`, or `node --check` for a script | - |
-| `tuning.rs`, `live.rs` | `bench.mjs --limiter frametempo --scenario step --fps 240 --warmup 100 --seconds 10`: `fps` must be 240 | 2 min |
+| `tuning.rs`, `live.rs` | `bench.mjs --limiter frametempo-rtss --scenario step --fps 240 --warmup 100 --seconds 10`: `fps` must be 240 | 2 min |
+| `engine/` | `bench.mjs --limiter engine --fps 240`, with `PRESENTMON` set, in the load the change is about: `uniform` or `gpu --warmup 12`, `drift --warmup 25`, `saturated --warmup 15`. Then `drift`, if it was another. For a limit change, add `--then 3=165,6=60` | 1 min |
+| `routes.rs`, `src/engine.rs`, `app/limiter.rs` | `bench.mjs --limiter frametempo --fps 240 --warmup 15`: latency near 3500 on the screen, which only the engine reaches | 1 min |
 | `gpu.rs` | The same with `--scenario saturated --warmup 40`, and `PRESENTMON` set: `screen_latency_us_mean` near 11500 | 1 min |
 | `PRECISE_WAIT` in `profiles.rs` | Put the new keys in `ratchet.json`, then `ratchet.mjs measure` and `check` | 2 min |
 | Memory use | `ratchet.mjs measure --only idle.private_mb`, then `check` with the same filter | 1 min |
-| A release that changes the numbers in the README | The full `compare.mjs`, once | 25 min |
+| A release that changes the numbers in the README | `compare.mjs`, once, with `--only` for the limiters whose code changed | 10 min each |
 
 - **A bug fix** also gets its row's run on the old executable, to show the bug before the fix. That makes two runs, no more.
 - **Repeat only on disagreement.** Two rounds within the tolerance in `compare.mjs` are the answer; it adds a third by itself when they disagree. More rounds never fix a wrong setup: find the cause instead.
@@ -44,17 +50,25 @@ Pick the one row that matches the change, run it once on the final code, and sto
 - **Reuse published numbers** while the code behind them is unchanged. A version bump or a documentation change needs no new run.
 - **Report what a run does not prove:** it is one PC, a synthetic game, a 164 Hz monitor and no VRR.
 
-What each tool is for: `ratchet.mjs` measures RTSS with fixed keys, so it catches changes in the waits but never in the tuning. `bench.mjs --limiter frametempo` is the one that exercises the tuning.
+What each tool is for: `ratchet.mjs` measures RTSS with fixed keys, so it catches changes in the waits but never in the tuning. `bench.mjs --limiter frametempo-rtss` is the one that exercises the tuning, `--limiter engine` the engine alone, and `--limiter frametempo` the app putting the engine in the game.
 CPU comes from `measured_cpu_percent` (cycles); `game_cpu_percent` uses the Windows clock and is off by dozens of points.
-FrameTempo learns for 30 s, so a shorter warmup measures plain front edge.
+On RTSS FrameTempo learns for 30 s, so a shorter warmup measures plain front edge.
+Run nothing else on the graphics card meanwhile, agents and browsers included: it shows in the pace. When the pace looks bad, run front edge right after: if it is as bad, the cause is outside.
+Build the engine with `--lib --examples`; `--examples` alone leaves the old DLL in place.
 
 ## Already settled
 
 Start new ideas from here. Reopen one with new evidence, or when a different design removes the reason behind it.
 
-- **Every profile change costs the game one frame of about 48 ms**, the cost of RTSS rereading the profile. The per-game reload flag and the renderer keys were measured and do not reduce it, so change profiles rarely.
+- **On RTSS every profile change costs the game one frame of about 48 ms**, the cost of RTSS rereading the profile. The per-game reload flag and the renderer keys were measured and do not reduce it, so change profiles rarely.
 - **framepacer waits like front edge** (static analysis and simulation). It is steadier only when the game barely reaches the limit, and loses 2 to 4 FPS there.
-- **No limiter wins everything:** even delivery means waiting for the slowest frame, so async stays faster while the PC has room to spare. Closing that gap needs code inside the game.
+- **No limiter wins everything:** even delivery means waiting for the slowest frame, so async stays faster while the PC has room to spare, even with the engine inside the game.
+- **The spike load at 165 FPS cannot go below about 5.2 ms to Windows with as few late frames as front edge.** At 4.3 ms at least 0.295% are late, against 0.203%, even for a limiter that knows the load exactly. The proof is in `docs/analysis/spike-load-165-bound.md`.
+- **RTSS decides whether to enter a game when it opens.** `EnableHooking` does nothing to a running game, so the limiter only changes when the game reopens.
+- **RTSS's hook adds about 13 us of jitter between our wait and Present,** so RTSS stays out of the engine's games.
+- **Windows' high resolution timer wakes on 0.5 ms ticks** that can be forecast within 30 us, but misses about one in five asked for less than 0.4 ms ahead. Waking exactly on time would save 0.25 ms and cost 4 to 6 points of CPU, more than 1.2.1 used in the spike load.
+- **The card also stops between frames to draw the desktop.** Only the time from the end of a frame until the game sends the next one means that the game was late.
+- **Timestamps on the card cost 31 us per frame in Direct3D 12,** so there and in Vulkan the idle time comes from the processor's clock.
 - **The RTSS license forbids decompiling it.** Use its SDK, its help and measurements.
 - **The cap for VRR** leaves about 0.15 ms per frame: 160 on 165 Hz, 232 on 240 Hz. This is a calculation, not a measurement.
 
@@ -62,11 +76,11 @@ Start new ideas from here. Reopen one with new evidence, or when a different des
 
 Publish only when the user says so; the tag is part of that yes.
 
-1. Raise the version in `Cargo.toml` and `app.rc`, build, and copy `FrameTempo.exe` to `dist`. Run `bench\build.cmd dist` if `bench/` changed.
+1. Raise the version in `Cargo.toml`, `engine/Cargo.toml` and `app.rc`, build the app and the engine, and copy `FrameTempo.exe`, `FrameTempoEngine64.dll` and `engine/MinHook-LICENSE.txt` to `dist`. Run `bench\build.cmd dist` if `bench/` changed.
 2. Add the version to the top of `CHANGELOG.md` as a table: metric, situation, previous version, this version, 🟢 or 🔴 with the difference.
    **List what got worse beside what got better**, and use only measured numbers. Something with no number is one line of a few words ("Added: ..."). No paragraphs and no explanations.
-3. Zip the two executables as `dist/FrameTempo-<version>.zip`.
-4. Create the release `v<version>` with that table, one line on how to update, the known limits and the SHA-256 of the zip, following the previous release.
+3. Zip those files and `FrameTempoBench.exe` as `dist/FrameTempo-<version>.zip`.
+4. Create the release `v<version>` with that table, one line on how to update (close the games first: an open one keeps the DLL locked), the known limits and the SHA-256 of the zip, following the previous release.
 
 ## Keeping this file true
 
