@@ -2,6 +2,8 @@
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case)] // The executable's name.
 
+#[allow(dead_code)] // Until the window asks for the verdict.
+mod anticheat;
 mod app;
 mod buttons;
 mod controls;
