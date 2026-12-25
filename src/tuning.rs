@@ -8,7 +8,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 
 /// Tempo de jogo medido antes de escolher: poucos segundos podem ser só o menu, bem mais leve que a partida.
 const LEARNING_SECONDS: f64 = 30.0;
-/// Sem os marcadores da NVIDIA as amostras nunca chegam, e procurá-las para sempre gastaria CPU do jogo.
+/// Num jogo muito lento as amostras demoram, e procurá-las para sempre gastaria CPU dele.
 const GIVE_UP_SECONDS: f64 = 2.0 * LEARNING_SECONDS;
 const MINIMUM_SAMPLES: usize = 600;
 const DECISION_SECONDS: f64 = 0.5;
@@ -21,17 +21,43 @@ const SMALLEST_USEFUL_CUT: i32 = 4;
 /// Um jogo que já atrasa isto não tem folga para ceder.
 const STEADY_LATE_SHARE: f64 = 0.02;
 const HARMFUL_LATE_SHARE: f64 = 0.04;
+const LATE_RATIO: f64 = 1.15;
 /// Depois de uma troca, os quadros da memória do RTSS ainda são os de antes dela.
 const SETTLING_SECONDS: f64 = 5.0;
 const JUDGED_SECONDS: f64 = 3.0;
 /// A segunda cobre o caso comum de a primeira ter medido só o menu.
 const MAXIMUM_CHOICES: u32 = 2;
 
+/// Fora das placas NVIDIA o RTSS não informa o trabalho do jogo, então os cortes são experimentados do menor ao maior,
+/// até um atrasar quadros.
+const TRIAL_CUTS: [i32; 5] = [30, 50, 62, 72, 80];
+const TRIAL_SECONDS: f64 = SETTLING_SECONDS + 8.0;
+/// Mais exigente que o normal: aqui qualquer atraso já é resposta.
+const TRIAL_LATE_RATIO: f64 = 1.05;
+const TRIAL_LATE_SHARE: f64 = 0.003;
+/// Com tanto atraso, a experiência nem precisa terminar.
+const FAILED_LATE_SHARE: f64 = 0.02;
+
+#[derive(Clone, Copy)]
+struct Trial {
+    step: usize,
+    /// Se o usuário muda o limite no meio, o que já se aprendeu não vale mais.
+    fps: f64,
+}
+
+impl Trial {
+    /// O maior corte que não atrasou nada.
+    fn proven_cut(self) -> i32 {
+        self.step.checked_sub(1).map_or(0, |step| TRIAL_CUTS[step])
+    }
+}
+
 struct Attached {
     executable: String,
     process_id: u32,
     probe: WorkProbe,
     work_ms: Vec<f64>,
+    trial: Option<Trial>,
     /// Há quanto tempo o jogo está em primeiro plano desde a última troca. Sair dele pausa, sem perder o que já se mediu.
     focused_seconds: f64,
     has_focus: bool,
@@ -41,7 +67,7 @@ struct Attached {
 
 /// Decide quanto da espera pode vir antes do input. Cada troca faz o RTSS reler o perfil dentro do jogo, o que custa um
 /// quadro de uns 48 ms, então um jogo aberto recebe no máximo `MAXIMUM_CHOICES` escolhas, cada uma com uma volta a zero se os
-/// quadros atrasarem.
+/// quadros atrasarem, ou uma única série de `TRIAL_CUTS`. O corte fica no perfil, e na próxima vez já vale desde o começo.
 pub struct AutoTuner {
     clock: Instant,
     game: Option<Attached>,
@@ -71,7 +97,7 @@ impl AutoTuner {
             let settings = tunable(&live.executable)?;
             self.is_learning = settings.latency_cut == 0 && self.choices.get(&live.process_id).is_none_or(|&made| made < MAXIMUM_CHOICES);
             let probe = WorkProbe::new(&live);
-            self.game = Some(Attached { executable: live.executable, process_id: live.process_id, probe, work_ms: Vec::new(), focused_seconds: 0.0, has_focus: true, last_tick: now, next_decision: now });
+            self.game = Some(Attached { executable: live.executable, process_id: live.process_id, probe, work_ms: Vec::new(), trial: None, focused_seconds: 0.0, has_focus: true, last_tick: now, next_decision: now });
             return None;
         };
 
@@ -101,12 +127,27 @@ impl AutoTuner {
             return None;
         };
         let seconds = game.focused_seconds;
-        let late_share = game.probe.late_share(memory, settings.target_ms(), JUDGED_SECONDS)?;
+        if let Some(trial) = game.trial {
+            let cut = game.judge(trial, memory, &settings)?;
+            return Some((game.executable.clone(), cut));
+        }
+        let late_share = game.probe.late_share(memory, settings.target_ms(), JUDGED_SECONDS, LATE_RATIO)?;
         let cut = if settings.latency_cut > 0 {
             (seconds >= SETTLING_SECONDS && late_share >= HARMFUL_LATE_SHARE).then_some(0)?
         } else if !self.is_learning {
             return None;
         } else {
+            if seconds >= LEARNING_SECONDS && game.work_ms.is_empty() {
+                self.is_learning = false;
+                self.choices.insert(game.process_id, MAXIMUM_CHOICES);
+                let late_share = game.probe.late_share(memory, settings.target_ms(), TRIAL_SECONDS, TRIAL_LATE_RATIO)?;
+                if late_share > TRIAL_LATE_SHARE {
+                    return None;
+                }
+                game.trial = Some(Trial { step: 0, fps: settings.fps });
+                game.focused_seconds = 0.0;
+                return Some((game.executable.clone(), TRIAL_CUTS[0]));
+            }
             let has_learned = seconds >= LEARNING_SECONDS && game.work_ms.len() >= MINIMUM_SAMPLES;
             if !has_learned {
                 self.is_learning = seconds < GIVE_UP_SECONDS;
@@ -123,6 +164,33 @@ impl AutoTuner {
         game.work_ms = Vec::new();
         game.focused_seconds = 0.0;
         Some((game.executable.clone(), cut))
+    }
+}
+
+impl Attached {
+    /// O próximo corte: um maior se este não atrasou nada, o anterior se atrasou, ou `None` enquanto não se sabe.
+    fn judge(&mut self, trial: Trial, memory: &SharedMemory, settings: &LimitSettings) -> Option<i32> {
+        if settings.fps != trial.fps {
+            self.trial = None;
+            return None;
+        }
+        let judged_seconds = self.focused_seconds - SETTLING_SECONDS;
+        if judged_seconds < 1.0 {
+            return None;
+        }
+        let late_share = self.probe.late_share(memory, settings.target_ms(), judged_seconds, TRIAL_LATE_RATIO)?;
+        let is_over = self.focused_seconds >= TRIAL_SECONDS;
+        if late_share > FAILED_LATE_SHARE || is_over && late_share > TRIAL_LATE_SHARE {
+            self.trial = None;
+            self.focused_seconds = 0.0;
+            return Some(trial.proven_cut());
+        }
+        if !is_over {
+            return None;
+        }
+        self.focused_seconds = 0.0;
+        self.trial = Some(Trial { step: trial.step + 1, ..trial }).filter(|next| next.step < TRIAL_CUTS.len());
+        self.trial.map(|next| TRIAL_CUTS[next.step])
     }
 }
 

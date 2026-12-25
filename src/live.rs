@@ -155,9 +155,9 @@ impl WorkProbe {
         Self { entry: game.entry, process_id: game.process_id, last_start: 0 }
     }
 
-    /// A parte dos últimos `seconds` de quadros que saiu bem depois da hora, contando também o tempo da placa de vídeo.
-    pub fn late_share(&self, memory: &SharedMemory, target_ms: f64, seconds: f64) -> Option<f64> {
-        const LATE_RATIO: f64 = 1.15;
+    /// A parte dos últimos `seconds` de quadros que passou de `ratio` vezes o tempo previsto, contando também o tempo da
+    /// placa de vídeo. Vale em qualquer placa.
+    pub fn late_share(&self, memory: &SharedMemory, target_ms: f64, seconds: f64, ratio: f64) -> Option<f64> {
         if memory.u32(self.entry) != self.process_id {
             return None;
         }
@@ -165,7 +165,7 @@ impl WorkProbe {
         let next = memory.u32(self.entry + FRAMETIME_POSITION) as usize % FRAMETIME_COUNT;
         let late = (1..=count)
             .map(|age| memory.u32(self.entry + FRAMETIMES + 4 * ((next + FRAMETIME_COUNT - age) % FRAMETIME_COUNT)))
-            .filter(|&microseconds| f64::from(microseconds) / 1000.0 > target_ms * LATE_RATIO)
+            .filter(|&microseconds| f64::from(microseconds) / 1000.0 > target_ms * ratio)
             .count();
         Some(late as f64 / count as f64)
     }

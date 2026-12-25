@@ -22,7 +22,9 @@ O modo **Precise** entrega cada quadro no instante exato e reduz a latência soz
   Cada troca custa um quadro de uns 48 ms, porque o RTSS relê o perfil.
 - **Se os quadros começarem a atrasar,** ele desfaz o corte e mede mais uma vez, para o caso de a primeira medição ter pego só o menu.
 - **Num jogo com picos frequentes ou no limite da máquina não sobra o que cortar,** e ele fica como está: o ritmo vem primeiro.
-- **Só com placa NVIDIA e um RTSS recente:** sem os dois o RTSS não informa o tempo de trabalho, e o Precise limita sem reduzir a latência.
+- **Em placas AMD e Intel o RTSS não informa o tempo de trabalho do jogo,** então o FrameTempo experimenta cortes crescentes, um a cada 13 segundos, e fica com o maior que não atrasa quadros.
+  Isso só foi testado simulando a falta dessa informação numa placa NVIDIA.
+- **O corte escolhido fica salvo** e vale desde o começo na próxima vez que o jogo abrir.
 
 ## Comparar limitadores
 
