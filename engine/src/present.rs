@@ -31,6 +31,8 @@ pub fn pace<T>(swap_chain: usize, follow: impl FnOnce() -> (Api, Option<Box<dyn 
     let Ok(mut paced) = PACED.try_lock() else { return original() };
     let period = wanted_period();
     if !guarded(|| before(&mut paced, swap_chain, follow, period)) {
+        // The limited one may be about to present on another thread.
+        drop(paced);
         return original();
     }
     let result = original();
