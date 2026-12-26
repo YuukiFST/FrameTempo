@@ -40,10 +40,10 @@ Pick the one row that matches the change, run it once on the final code, and sto
 |---|---|--:|
 | Docs, window, icons, text, scripts in `.perf` | Nothing: `cargo build --release`, or `node --check` for a script | - |
 | `tuning.rs`, `live.rs` | `bench.mjs --limiter frametempo-rtss --scenario step --fps 240 --warmup 100 --seconds 10`: `fps` must be 240 | 2 min |
-| `engine/` | `bench.mjs --limiter engine --fps 240`, with `PRESENTMON` set, in the load the change is about: `uniform` or `gpu --warmup 12`, `drift --warmup 25`, `saturated --warmup 15`. Then `drift`, if it was another. For a limit change, add `--then 3=165,6=60` | 1 min |
+| `engine/` | `bench.mjs --limiter engine --fps 240`, with `PRESENTMON` set, in the load the change is about: `uniform --warmup 12`, `gpu --warmup 30`, `drift --warmup 25`, `saturated --warmup 15`. Then `drift`, if it was another. For a limit change, add `--then 3=165,6=60` | 1 min |
 | `routes.rs`, `src/engine.rs`, `app/limiter.rs` | `bench.mjs --limiter frametempo --fps 240 --warmup 15`: latency near 3500 on the screen, which only the engine reaches | 1 min |
 | `nvidia.rs`, `alone.rs`, `store.rs` | Nothing on the screen: `cargo run --release --example driver` and a hidden program of ours. With `bench.mjs --limiter driver` only if the driver's setting changes | - |
-| `gpu.rs` | The same with `--scenario saturated --warmup 40`, and `PRESENTMON` set: `screen_latency_us_mean` near 11500 | 1 min |
+| `gpu.rs`, `queues.rs` | The same with `--scenario saturated --warmup 40`, and `PRESENTMON` set: `screen_latency_us_mean` near 11500 | 1 min |
 | `PRECISE_WAIT` in `profiles.rs` | Put the new keys in `ratchet.json`, then `ratchet.mjs measure` and `check` | 2 min |
 | Memory use | `ratchet.mjs measure --only idle.private_mb`, then `check` with the same filter | 1 min |
 | A release that changes the numbers in the README | `compare.mjs`, once, with `--only` for the limiters whose code changed | 10 min each |
@@ -70,11 +70,16 @@ Start new ideas from here. Reopen one with new evidence, or when a different des
 - **framepacer waits like front edge** (static analysis and simulation) for less CPU, and was only measured at 60, 144 and 280 FPS, in the first versions of the README. Measuring it again needs a licensed copy. It is steadier only when the game barely reaches the limit, and loses 2 to 4 FPS there.
 - **No limiter wins everything:** even delivery means waiting for the slowest frame, so async stays faster while the PC has room to spare, even with the engine inside the game.
 - **The spike load at 165 FPS cannot go below about 5.2 ms to Windows with as few late frames as front edge.** At 4.3 ms at least 0.295% are late, against 0.203%, even for a limiter that knows the load exactly. The proof is in `docs/analysis/spike-load-165-bound.md`.
-- **The NVIDIA driver's limiter** needs neither RTSS nor code in the game: the average FPS is exact, but it behaves like async, not front edge: 1.4 ms of pace error and 2.5 ms of latency in `uniform` at 240, and 38.7 ms in `saturated`. A test with constant work hides the uneven pace. It only takes whole numbers and reads its limit when the game opens. Each write takes about 21 ms.
-- **In Async the start of each frame must be exact.** Waking on a timer tick, as Precise does there, added 0.14 ms of pace error; the exact wait costs 6 points of CPU.
+- **The NVIDIA driver's limiter** needs neither RTSS nor code in the game: the average FPS is exact, but it behaves like async, not front edge: 1.4 ms of pace error and 2.5 ms of latency in `uniform` at 240, and 38.7 ms in `saturated`. A test with constant work hides the uneven pace. It only takes whole numbers and reads its limit when the game opens. Each session with the driver's settings takes 160 to 200 ms, nearly all of it to load them, so keep it off the window's thread.
+- **Low Latency Mode Ultra in the driver's profile empties the card's queue from outside,** with or without RTSS: 38.6 to 11.5 ms in `saturated` with the same FPS, for 35% of CPU against 13%. The other loads do not change. Its pre-rendered frames setting alone gives 19.5 ms and 101% of CPU. In RTSS's Reflex mode neither `ReflexSetSleepModePerFrame=0` nor another limit lowers the 57% of CPU.
+- **Heavy frames at even intervals set the latency of every frame** unless they are forecast (`engine/src/beat.rs`). In the `gpu` load they come from the benchmark's own panel, redrawn every 200 ms.
+- **When the game barely reaches the limit the engine ties with framepacer** (simulation). Recovering lost time faster there gives up to 2.5 FPS more, but raises the mean pace error from 0.08 to 0.13 ms, so it was left out.
+- **In Async the start of each frame must be exact.** Waking on a timer tick there added 0.14 ms of pace error; the exact wait costs 6 points of CPU.
 - **RTSS decides whether to enter a game when it opens.** `EnableHooking` does nothing to a running game, so the limiter only changes when the game reopens.
 - **RTSS's hook adds about 13 us of jitter between our wait and Present,** so RTSS stays out of the engine's games.
-- **Windows' high resolution timer wakes on 0.5 ms ticks** that can be forecast within 30 us, but misses about one in five asked for less than 0.4 ms ahead. Waking exactly on time would save 0.25 ms and cost 4 to 6 points of CPU, more than 1.2.1 used in the spike load.
+- **Windows' high resolution timer wakes on 0.5 ms ticks** that can be forecast within 30 us, but misses about one in five asked for less than 0.4 ms ahead, unless it is set right after waking on a tick or two ticks early (`Waiter::arm`). The ticks cannot be moved, so an exact wait spins half a tick on average.
+- **Precise starts frames exactly on time** where the wait has room to sleep: 0.1 to 0.25 ms less latency. Always doing it costs 15 points of CPU in `uniform` at 240, and 3 with the card at its limit, for nothing.
+- **While it waits the thread needs high priority:** on a busy PC, 2.4% of frames left over 0.1 ms late without it, and 0.1% with it, in a synthetic loop.
 - **The card also stops between frames to draw the desktop.** Only the time from the end of a frame until the game sends the next one means that the game was late.
 - **Timestamps on the card cost 31 us per frame in Direct3D 12,** so there and in Vulkan the idle time comes from the processor's clock.
 - **The RTSS license forbids decompiling it.** Use its SDK, its help and measurements.

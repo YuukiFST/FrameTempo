@@ -107,6 +107,7 @@ The game goes back to following **All other games**.
 ### With the engine
 
 - **It starts each frame as late as it can.** The engine forecasts how long the next frame will take from the last ones, and holds the game just before it reads the mouse. The input is fresher and the frame still leaves on time.
+- **It learns heavy frames that come at even intervals,** as in a game that runs its physics or redraws its interface a fixed number of times per second. Only those get extra time, instead of every frame. Learning takes about 15 seconds.
 - **It weighs spikes.** A rare slow frame is hidden only when that costs little latency. In a game with frequent spikes the reduction is smaller, because pace comes first.
 - **It keeps the graphics card's queue empty.** When the card can't keep up, the next frame only starts when the card is about to be free.
 - **It works on any graphics card in principle,** since it uses nothing specific to NVIDIA, but it was only tested on one.
@@ -115,7 +116,8 @@ The game goes back to following **All other games**.
 
 - **Part of the wait moves to before the game reads the mouse.** After 30 seconds of play in the foreground, FrameTempo adds up the time the processor and the graphics card spend on each frame, and picks a cut that fits 99.8% of them.
 - **It keeps checking for as long as you play:** if the FPS falls even 0.5% below the limit or frames start finishing late, it undoes the cut and measures once more. The chosen cut is saved for the next time.
-- **When the card can't keep up** for 10 seconds, it switches the game to RTSS's Reflex mode, which empties the queue, and returns after 20 seconds at your limit. The mode shown stays **Precise**.
+- **When the card can't keep up,** the *Low Latency Mode* of the NVIDIA driver, which FrameTempo sets to *Ultra* for the game, keeps frames from piling up. It applies from the next time the game opens, and to Direct3D only.
+- **Where that has no effect,** after 10 seconds with a queue it switches the game to RTSS's Reflex mode, which also empties it, and returns after 20 seconds at your limit. The mode shown stays **Precise**.
 - **Each change costs one frame of about 48 ms,** because RTSS rereads the profile. After a few of them in the same session, FrameTempo stops switching.
 - **It needs an NVIDIA card,** because only its driver reports these times to RTSS. On AMD and Intel cards the pace is that of front edge, with its latency.
 
@@ -131,14 +133,14 @@ So each mode is compared with the RTSS mode that has the same goal, in 7 situati
 
 | FrameTempo | Compared with | Smooth motion | Fast reaction | Low CPU use |
 |---|---|---|---|---|
-| **Precise**, own engine | RTSS front edge | 🟢 better in 1, tied in 6 | 🟢 better in 6, tied in 1 | 🟢 better in 6, tied in 1 |
+| **Precise**, own engine | RTSS front edge | 🟢 better in 1, tied in 6 | 🟢 better in 7 | 🟢 better in 6, tied in 1 |
 | **Async**, own engine | RTSS async | tied in 7 | 🟢 better in 1, tied in 6 | 🟢 better in 6, tied in 1 |
 | **Precise on RTSS**, in games with an anticheat | RTSS front edge | tied in 7 | 🟢 better in 4, tied in 3 | 🟢 better in 6, 🔴 worse in 1 |
 
 Where it loses:
 
-- **Precise reacts slower than RTSS async,** by 0.9 to 3.2 ms while the PC has room to spare. Our Async is the answer to that one, and it is as uneven as RTSS's: 0.7 to 1.8 ms of pace error, where Precise has 0.1 ms.
-- **On RTSS with the card at its limit it uses more CPU,** 55% against 13%: that is the price of emptying the card's queue there.
+- **Precise reacts slower than RTSS async,** by 0.2 to 2.9 ms while the PC has room to spare. Our Async is the answer to that one, and it is as uneven as RTSS's: 0.7 to 1.8 ms of pace error, where Precise has 0.1 ms.
+- **On RTSS with the card at its limit it uses more CPU,** 34% against 13%: that is the price of emptying the card's queue there.
 - **Without RTSS, games with an anticheat lose the even pace:** see [NVIDIA driver](#nvidia-driver).
 - **framepacer** has a [section of its own](#framepacer), because it was not measured again.
 
@@ -170,28 +172,31 @@ Frames that left the game more than 0.5 ms late were about as rare as with front
 
 | Load | FPS limit | FrameTempo Precise | FrameTempo on RTSS | RTSS front edge |
 |---|--:|--:|--:|--:|
-| Steady | 165 | 🟢 **3.5 ms** | 🟢 **3.5 ms** | 6.2 ms |
-| Steady | 240 | 🟢 **3.5 ms** | 🟢 **3.5 ms** | 4.3 ms |
-| Variable, with spikes | 165 | 🟢 **5.6 ms** | 6.2 ms | 6.2 ms |
-| Variable, with spikes | 240 | 🟢 **3.4 ms** | 4.4 ms | 4.4 ms |
-| Graphics card | 165 | 🟢 **4.2 ms** | 🟢 **3.9 ms** | 6.2 ms |
-| Graphics card | 240 | 4.2 ms | 4.2 ms | 4.3 ms |
+| Steady | 165 | 🟢 **3.3 ms** | 🟢 **3.5 ms** | 6.2 ms |
+| Steady | 240 | 🟢 **3.4 ms** | 🟢 **3.5 ms** | 4.3 ms |
+| Variable, with spikes | 165 | 🟢 **5.4 ms** | 6.2 ms | 6.2 ms |
+| Variable, with spikes | 240 | 🟢 **3.1 ms** | 4.4 ms | 4.4 ms |
+| Graphics card | 165 | 🟢 **2.3 ms** | 🟢 **3.9 ms** | 6.2 ms |
+| Graphics card | 240 | 🟢 **2.3 ms** | 4.2 ms | 4.3 ms |
 | Graphics card at its limit | 240 | 🟢 **11.6 ms** | 🟢 **11.5 ms** | 38.6 ms |
 
 With the card at its limit, frames pile up in front of it and each one adds its time to the latency.
-FrameTempo keeps that queue empty; on RTSS it takes 10 seconds to notice.
+FrameTempo keeps that queue empty, on RTSS through the NVIDIA driver.
+
+In the Graphics card load the benchmark redraws its panel 5 times per second, and those frames take twice as long as the others.
+The engine sees them coming, which is where the 2.3 ms come from; a game without heavy frames at even intervals gains nothing from that.
 
 **CPU** used by the game with the limiter in it, where 100% is one full core.
 
 | Load | FPS limit | FrameTempo Precise | FrameTempo on RTSS | RTSS front edge |
 |---|--:|--:|--:|--:|
-| Steady | 165 | 🟢 **47%** | 🟢 **60%** | 89% |
+| Steady | 165 | 🟢 **51%** | 🟢 **60%** | 89% |
 | Steady | 240 | 🟢 **68%** | 🟢 **98%** | 103% |
 | Variable, with spikes | 165 | 🟢 **47%** | 🟢 **47%** | 86% |
-| Variable, with spikes | 240 | 🟢 **70%** | 🟢 **72%** | 103% |
-| Graphics card | 165 | 🟢 **27%** | 🟢 **33%** | 50% |
-| Graphics card | 240 | 🟢 **45%** | 🟢 **47%** | 103% |
-| Graphics card at its limit | 240 | 14% | 🔴 55% | 13% |
+| Variable, with spikes | 240 | 🟢 **71%** | 🟢 **72%** | 103% |
+| Graphics card | 165 | 🟢 **32%** | 🟢 **33%** | 50% |
+| Graphics card | 240 | 🟢 **46%** | 🟢 **47%** | 103% |
+| Graphics card at its limit | 240 | 14% | 🔴 34% | 13% |
 
 ### For the fastest reaction: the two Async modes
 
@@ -247,10 +252,10 @@ What limits games with an anticheat when RTSS is not installed, at 240 FPS:
 | Steady | Latency | 2.5 ms | 4.3 ms | 2.5 ms |
 | Steady | CPU | 90% | 103% | 106% |
 | Graphics card at its limit | Pace | 0.1 ms | 0.1 ms | 0.1 ms |
-| Graphics card at its limit | Latency | 38.7 ms | 38.7 ms | 38.7 ms |
-| Graphics card at its limit | CPU | 12% | 13% | 13% |
+| Graphics card at its limit | Latency | 11.5 ms | 38.7 ms | 38.7 ms |
+| Graphics card at its limit | CPU | 36% | 13% | 13% |
 
-It is an async that uses a little less CPU.
+It is an async that uses a little less CPU, until the card is at its limit: there FrameTempo's Low Latency Mode cuts the latency and costs CPU.
 
 ### framepacer
 
@@ -274,7 +279,7 @@ It paces and reacts like front edge, for less CPU. Next to the results above, th
 |---|---|---|
 | Fast reaction | 🟢 Better | framepacer holds the finished frame for the whole wait, as front edge does |
 | Smooth motion, with room to spare | Tied | Both stay at the smallest error the screen can show |
-| Smooth motion, when the game barely reaches the limit | Unknown | In a simulation framepacer was steadier than front edge there, and lost 2 to 4 FPS. Our engine was not in it |
+| Smooth motion, when the game barely reaches the limit | Tied | In a simulation both had the same pace error, steadier than front edge, and lost 2 to 11 FPS; the engine lost up to 0.4 FPS less |
 | Low CPU use | Unknown, and framepacer may be better in the Graphics card load | It used 26 to 60% less than front edge, and Precise 32 to 56% less, at other limits |
 | Graphics card at its limit | Unknown | framepacer was never measured there |
 
@@ -286,10 +291,9 @@ On RTSS each change costs one frame of about 48 ms.
 ### About these numbers
 
 Each value of Precise and of front edge is the median of 2 or 3 interleaved rounds of 10 seconds, on a Ryzen 5 5500 and an RTX 3060 with a 164 Hz monitor and V-Sync off.
-The exception is Precise in the Graphics card load at 240 FPS, which had two rounds of 8 seconds on their own.
-The engine's pace was measured before its last fixes. The repeat after them had another program using the card, which hurt front edge just as much; its latency and CPU agreed.
+Precise was measured again with version 1.5.0, in rounds of its own.
 The two Async modes and the NVIDIA driver were measured the same way with version 1.4.0; FrameTempo Async with the card at its limit ran just before its last fix, which does not affect that load.
-FrameTempo on RTSS is from version 1.2.1, whose code for it has not changed.
+FrameTempo on RTSS is from version 1.2.1, except with the card at its limit. That row and the driver with the card at its limit were also measured with 1.5.0.
 The moment a frame reaches the screen comes from Intel's [PresentMon](https://github.com/GameTechDev/PresentMon).
 FrameTempo tuned itself; RTSS uses its factory waits.
 The benchmark is a synthetic Direct3D 11 game. Direct3D 12 and Vulkan were only tested in hidden test programs, and AMD, Intel, VRR and real games not at all.
@@ -333,5 +337,6 @@ Only the original, signed RTSS DLL enters the game; if an anticheat rejects it, 
 
 **On the NVIDIA driver,** nothing of ours enters the game either.
 FrameTempo writes the *Max Frame Rate* setting of the game's driver profile through [NVAPI](https://github.com/NVIDIA/nvapi), the same place the NVIDIA Control Panel uses.
+In the games on RTSS and on the driver it also sets *Low Latency Mode* to *Ultra* there, unless you already chose a value, and removes it with the game.
 
 FrameTempo never hides from an anticheat or changes one.

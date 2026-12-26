@@ -2,6 +2,27 @@
 
 🟢 better, 🔴 worse. Measured with the included benchmark on a Ryzen 5 5500 and an RTX 3060.
 
+## 1.5.0 - 2026-12-25
+
+| | Situation | 1.4.0 | 1.5.0 | |
+|---|---|--:|--:|---|
+| Latency to the screen | Graphics card load, 165 FPS | 4.2 ms | 2.3 ms | 🟢 -1.9 ms |
+| Latency to the screen | Graphics card load, 240 FPS | 4.2 ms | 2.3 ms | 🟢 -1.9 ms |
+| Latency to the screen | Variable load, 165 FPS | 5.6 ms | 5.4 ms | 🟢 -0.2 ms |
+| Latency to the screen | Variable load, 240 FPS | 3.4 ms | 3.1 ms | 🟢 -0.3 ms |
+| Latency to the screen | Steady load, 165 FPS | 3.4 ms | 3.3 ms | equal |
+| Game CPU | Steady load, 240 FPS | 73% | 68% | 🟢 -5 points |
+| Game CPU | Graphics card load, 165 FPS | 27% | 32% | 🔴 +5 points |
+| Latency to the screen | On the NVIDIA driver, card at its limit | 38.6 ms | 11.5 ms | 🟢 -70% |
+| Latency to the screen | On RTSS, card at its limit, first seconds | 29.5 ms | 11.9 ms | 🟢 -60% |
+| Game CPU | On RTSS, card at its limit | 57% | 34% | 🟢 -23 points |
+| Game CPU | On the NVIDIA driver, card at its limit | 13% | 36% | 🔴 +23 points |
+| FrameTempo memory, private | Window open, with RTSS | 10.5 MB | 11.9 MB | 🔴 +1.4 MB |
+
+- Added: the engine forecasts heavy frames that come at even intervals.
+- Added: the engine starts each frame exactly on time where that is cheap, and has priority on the processor while it waits.
+- Added: Low Latency Mode of the NVIDIA driver in the games our engine stays out of.
+
 ## 1.4.0 - 2026-12-25
 
 Async, now on our own engine, at 240 FPS:
