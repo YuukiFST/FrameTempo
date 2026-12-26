@@ -60,10 +60,11 @@ try {
 } finally {
   app?.kill();
   if (usesFrameTempo) savedSettings ? writeFileSync(settings, savedSettings) : rmSync(settings, { force: true });
-  if (options.limiter === "driver") limitWithDriver();
+  // On the RTSS path FrameTempo also changes the driver, and it is closed before it can undo that.
+  if (options.limiter === "driver" || usesFrameTempo) limitWithDriver();
   if (options.limiter === "framepacer") spawnSync("taskkill", ["/IM", "framepacer.exe", "/F"]);
   if (hadProfile) copyFileSync(saved, profilePath); else rmSync(profilePath, { force: true });
-  rmSync(work, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 console.log(JSON.stringify(result));
 
