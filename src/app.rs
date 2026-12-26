@@ -7,6 +7,7 @@ use crate::layout::{self, Content, ICON, LOGO, Layout};
 use crate::live::{LiveGame, SharedMemory};
 use crate::paint::{Theme, invalidate};
 use crate::profiles::GLOBAL;
+use crate::queues::Queues;
 use crate::readings::Readings;
 use crate::routes::Routes;
 use crate::settings::{LimitSettings, LimiterMode, RememberedLimits};
@@ -81,6 +82,7 @@ pub struct App {
     memory: Option<SharedMemory>,
     tuner: AutoTuner,
     routes: Routes,
+    queues: Queues,
     remembered: RememberedLimits,
     refresh_rate: f64,
     games: Vec<Game>,
@@ -110,6 +112,7 @@ impl App {
             memory: None,
             tuner: AutoTuner::new(),
             routes: Routes::load(),
+            queues: Queues::default(),
             remembered: RememberedLimits::load(),
             refresh_rate,
             games: Vec::new(),
@@ -268,6 +271,7 @@ impl App {
             Ok(backup) => {
                 self.leave_engine(&name);
                 self.reload(GLOBAL);
+                self.shorten_queues();
                 self.focus_selected();
                 let text = format!("{title} was removed. It now follows \u{201C}All other games\u{201D}.");
                 self.show_notice(&text, NoticeAction::UndoRemoval { game: name, backup });
@@ -294,6 +298,7 @@ impl App {
             let name = game.name.clone();
             self.set_engine_limit(&name, settings);
             self.decide_limiter(&name);
+            self.shorten_queues();
             self.explain_delay(&name);
         }
         if settings.fps > 0.0 {

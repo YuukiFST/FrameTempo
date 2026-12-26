@@ -18,6 +18,7 @@ mod nvidia;
 mod paint;
 mod profiles;
 mod programs;
+mod queues;
 mod readings;
 mod routes;
 mod settings;

@@ -74,6 +74,19 @@ impl App {
         for name in names {
             self.decide_limiter(&name);
         }
+        self.shorten_queues();
+    }
+
+    /// Reflex already does it, and our engine does it better.
+    pub(super) fn shorten_queues(&mut self) {
+        if self.outside() != Outside::Rtss {
+            return;
+        }
+        let games = self.games.iter().filter(|game| !game.is_global());
+        self.queues.update(games.map(|game| {
+            let is_on_rtss = !self.routes.is_taken(&game.name) && game.settings.fps > 0.0 && game.settings.mode != LimiterMode::Reflex;
+            (game.name.clone(), is_on_rtss)
+        }));
     }
 
     /// The engine does Precise and Async; the other modes belong to RTSS.
@@ -143,6 +156,7 @@ impl App {
                     self.show_notice(&format!("{reason} {next}"), NoticeAction::Dismiss);
                 }
             }
+            self.shorten_queues();
             self.show_mode();
             self.relayout();
         }
@@ -150,6 +164,7 @@ impl App {
             self.routes.choose(&game, Choice::Unsupported);
             self.routes.detach(&game);
             self.decide_limiter(&game);
+            self.shorten_queues();
             self.show_mode();
             let title = self.title_of(&game);
             let next = self.next_limiter(&title);
@@ -239,6 +254,7 @@ impl App {
         let (name, is_open) = (game.name.clone(), game.live.is_some());
         self.routes.choose(&name, choice);
         self.decide_limiter(&name);
+        self.shorten_queues();
         self.show_mode();
         if is_open {
             self.show_notice("The change applies when the game reopens.", NoticeAction::Dismiss);

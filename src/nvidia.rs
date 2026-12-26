@@ -4,9 +4,11 @@
 use crate::win::{Error, Result, wide};
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 
 const INITIALIZE: u32 = 0x0150_E828;
+const UNLOAD: u32 = 0xD22B_DD7E;
 const ERROR_MESSAGE: u32 = 0x6C2D_048C;
 const CREATE_SESSION: u32 = 0x0694_D52E;
 const DESTROY_SESSION: u32 = 0xDAD9_CFF8;
@@ -20,10 +22,17 @@ const DELETE_PROFILE: u32 = 0x1709_3206;
 const CREATE_APPLICATION: u32 = 0x4347_A9DE;
 const SET_SETTING: u32 = 0x577D_D202;
 const DELETE_SETTING: u32 = 0xE4A2_6362;
+/// Forms of SET_SETTING and its opposite that also know the settings missing from the SDK, as nvidiaProfileInspector uses them:
+/// https://github.com/Orbmu2k/nvidiaProfileInspector (NvapiDrsWrapper.cs).
+const SET_ANY_SETTING: u32 = 0x8A2C_F5F5;
+const GET_ANY_SETTING: u32 = 0xEA99_498D;
 
 /// "Max Frame Rate" in the NVIDIA Control Panel. Whole numbers only.
 const FRAME_RATE_LIMIT: u32 = 0x1083_5002;
 const LARGEST_LIMIT: f64 = 1023.0;
+/// "Low Latency Mode: Ultra" in the NVIDIA Control Panel: at most one frame waits for the card, each one starts just in time for it,
+/// and the last setting makes the panel show the choice. The ids of the last two come from nvidiaProfileInspector.
+const SHORT_QUEUE: [(u32, u32); 3] = [(0x007B_A09E, 1), (0x1083_5000, 1), (0x0005_F543, 2)];
 
 const EXECUTABLE_NOT_FOUND: i32 = -166;
 const SETTING_NOT_FOUND: i32 = -160;
@@ -81,10 +90,6 @@ const fn version_of<T>(version: u32) -> u32 {
 
 type Query = unsafe extern "C" fn(u32) -> *const c_void;
 
-pub struct Driver {
-    query: Query,
-}
-
 /// Calls a function of the driver, which returns 0 when all goes well.
 macro_rules! call {
     ($driver:expr, $id:expr $(, $argument:expr => $kind:ty)*) => {
@@ -98,23 +103,38 @@ macro_rules! call {
 /// NVAPI_NO_IMPLEMENTATION.
 const MISSING: i32 = -3;
 
+pub struct Driver {
+    query: Query,
+    library: HMODULE,
+}
+
+/// Loaded, the library takes about 5 MB.
+impl Drop for Driver {
+    fn drop(&mut self) {
+        call!(self, UNLOAD);
+        // SAFETY: loaded by `open`, and nothing of it is used after this.
+        unsafe { FreeLibrary(self.library) };
+    }
+}
+
 impl Driver {
     /// `None` without an NVIDIA card.
     pub fn open() -> Option<Self> {
-        // SAFETY: the library comes from the system folder and stays loaded until the process ends.
+        // SAFETY: the library comes from the system folder and stays loaded while the value lives.
+        let library = unsafe { LoadLibraryExW(wide("nvapi64.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        if library.is_null() {
+            return None;
+        }
+        // SAFETY: the function has this signature in the SDK.
         let query = unsafe {
-            let library = LoadLibraryExW(wide("nvapi64.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-            if library.is_null() {
-                return None;
-            }
             std::mem::transmute::<unsafe extern "system" fn() -> isize, Query>(GetProcAddress(library, c"nvapi_QueryInterface".as_ptr().cast())?)
         };
-        let driver = Self { query };
+        let driver = Self { query, library };
         (call!(driver, INITIALIZE) == 0).then_some(driver)
     }
 
     /// Limits a program from the next time it opens; the empty name is every program without a limit of its own. A limit of 0
-    /// keeps the general one away from it.
+    /// keeps the general one away from it. With a limit of its own, its frames also stop piling up in front of the card.
     pub fn limit(&self, executable: &str, fps: f64) -> Result<()> {
         self.edit(|session| {
             let profile = match self.profile_of(session, executable)? {
@@ -124,33 +144,102 @@ impl Driver {
             let mut setting: Box<Setting> = zeroed();
             (setting.version, setting.id) = (version_of::<Setting>(1), FRAME_RATE_LIMIT);
             setting.current.number = fps.round().min(LARGEST_LIMIT) as u32;
-            self.check(call!(self, SET_SETTING, session => Session, profile => Profile, &mut *setting => *mut Setting))
+            self.check(call!(self, SET_SETTING, session => Session, profile => Profile, &mut *setting => *mut Setting))?;
+            // Of every program without a limit, some are not games.
+            if !executable.is_empty() {
+                self.set_short_queue(session, profile, fps > 0.0);
+            }
+            Ok(true)
         })
+    }
+
+    /// Whether frames are kept from piling up in front of the card, in programs that another limiter handles. Applies the next time
+    /// each one opens.
+    pub fn shorten_queues<'a>(&self, programs: impl IntoIterator<Item = (&'a str, bool)>) -> Result<()> {
+        self.edit(|session| programs.into_iter().try_fold(false, |has_changed, (executable, is_short)| Ok(self.shorten_queue(session, executable, is_short)? || has_changed)))
+    }
+
+    fn shorten_queue(&self, session: Session, executable: &str, is_short: bool) -> Result<bool> {
+        if !is_short && self.delete_own_profile(session, executable)? {
+            return Ok(true);
+        }
+        let profile = match self.profile_of(session, executable)? {
+            Some(profile) => profile,
+            None if is_short => self.create_profile(session, executable)?,
+            None => return Ok(false),
+        };
+        Ok(self.set_short_queue(session, profile, is_short))
     }
 
     /// The program goes back to the general limit.
     pub fn forget(&self, executable: &str) -> Result<()> {
         self.edit(|session| {
-            let mut ours: Profile = null_mut();
-            let name = text(&profile_name(executable));
-            if call!(self, FIND_PROFILE, session => Session, name.as_ptr() => *const u16, &mut ours => *mut Profile) == 0 {
-                return self.check(call!(self, DELETE_PROFILE, session => Session, ours => Profile));
+            if self.delete_own_profile(session, executable)? {
+                return Ok(true);
             }
-            let Some(profile) = self.profile_of(session, executable)? else { return Ok(()) };
+            let Some(profile) = self.profile_of(session, executable)? else { return Ok(false) };
+            if !executable.is_empty() {
+                self.set_short_queue(session, profile, false);
+            }
             match call!(self, DELETE_SETTING, session => Session, profile => Profile, FRAME_RATE_LIMIT => u32) {
-                SETTING_NOT_FOUND => Ok(()),
-                status => self.check(status),
+                SETTING_NOT_FOUND => Ok(true),
+                status => self.check(status).map(|()| true),
             }
         })
     }
 
-    fn edit(&self, change: impl FnOnce(Session) -> Result<()>) -> Result<()> {
+    fn delete_own_profile(&self, session: Session, executable: &str) -> Result<bool> {
+        let mut ours: Profile = null_mut();
+        let name = text(&profile_name(executable));
+        let is_there = call!(self, FIND_PROFILE, session => Session, name.as_ptr() => *const u16, &mut ours => *mut Profile) == 0;
+        if is_there {
+            self.check(call!(self, DELETE_PROFILE, session => Session, ours => Profile))?;
+        }
+        Ok(is_there)
+    }
+
+    /// Returns whether anything changed. A choice of the player's stays as it is, and a driver that does not know these settings only
+    /// means more latency, so nothing here is a failure.
+    fn set_short_queue(&self, session: Session, profile: Profile, is_short: bool) -> bool {
+        let current = SHORT_QUEUE.map(|(id, _)| self.value_in(session, profile, id));
+        let is_ours = current == SHORT_QUEUE.map(|(_, value)| Some(value));
+        if is_short && current == [None; SHORT_QUEUE.len()] {
+            for (id, value) in SHORT_QUEUE {
+                let mut setting: Box<Setting> = zeroed();
+                (setting.version, setting.id) = (version_of::<Setting>(1), id);
+                setting.current.number = value;
+                call!(self, SET_ANY_SETTING, session => Session, profile => Profile, &mut *setting => *mut Setting, 0 => u32, 0 => u32);
+            }
+            return true;
+        }
+        if !is_short && is_ours {
+            for (id, _) in SHORT_QUEUE {
+                call!(self, DELETE_SETTING, session => Session, profile => Profile, id => u32);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The value the profile itself has, and not one it takes from the general one.
+    fn value_in(&self, session: Session, profile: Profile, id: u32) -> Option<u32> {
+        /// NVDRS_CURRENT_PROFILE_LOCATION.
+        const THIS_PROFILE: u32 = 0;
+        let mut setting: Box<Setting> = zeroed();
+        setting.version = version_of::<Setting>(1);
+        let mut unused = 0;
+        let status = call!(self, GET_ANY_SETTING, session => Session, profile => Profile, id => u32, &mut *setting => *mut Setting, &mut unused => *mut u32);
+        (status == 0 && setting.location == THIS_PROFILE).then_some(setting.current.number)
+    }
+
+    /// `change` returns whether there is something to save.
+    fn edit(&self, change: impl FnOnce(Session) -> Result<bool>) -> Result<()> {
         let mut session: Session = null_mut();
         self.check(call!(self, CREATE_SESSION, &mut session => *mut Session))?;
         let result = self
             .check(call!(self, LOAD_SETTINGS, session => Session))
             .and_then(|()| change(session))
-            .and_then(|()| self.check(call!(self, SAVE_SETTINGS, session => Session)));
+            .and_then(|has_changed| if has_changed { self.check(call!(self, SAVE_SETTINGS, session => Session)) } else { Ok(()) });
         call!(self, DESTROY_SESSION, session => Session);
         result
     }
