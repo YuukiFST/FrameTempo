@@ -1,6 +1,7 @@
 //! FrameTempo's own limiter. It runs inside a game without anticheat, put there by FrameTempo when the game opens.
 #![allow(non_snake_case)] // The library's name.
 
+mod beat;
 mod clock;
 mod d3d11;
 mod d3d12;

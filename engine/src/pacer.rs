@@ -5,7 +5,7 @@
 
 use crate::clock::{MS, US, Waiter, now};
 use crate::gpu::Timeline;
-use crate::reserve::Reserve;
+use crate::reserve::{Reserve, Reserved};
 use std::collections::VecDeque;
 
 /// After a late frame the following ones leave earlier by this share of the period, which no one can see, until the
@@ -25,6 +25,7 @@ struct Pending {
     started: i64,
     ready: i64,
     released: i64,
+    is_beat: bool,
 }
 
 /// Keeps frames from piling up in front of a card that cannot keep up: the next frame only starts when the card is
@@ -123,7 +124,7 @@ pub struct Pacer {
     turn: i64,
     scheduled: i64,
     started: i64,
-    reserved: i64,
+    reserved: Reserved,
 }
 
 impl Pacer {
@@ -144,7 +145,7 @@ impl Pacer {
             turn: 0,
             scheduled: 0,
             started: 0,
-            reserved: 0,
+            reserved: Reserved { time: 0, is_beat: false },
         }
     }
 
@@ -186,14 +187,14 @@ impl Pacer {
 
         let mut latency = None;
         if self.started > 0 {
-            let current = Pending { frame: self.frame, scheduled: self.scheduled, started: self.started, ready: self.ready, released };
+            let current = Pending { frame: self.frame, scheduled: self.scheduled, started: self.started, ready: self.ready, released, is_beat: self.reserved.is_beat };
             if self.is_followed {
                 self.pending.push_back(current);
                 if self.pending.len() > LARGEST_QUEUE {
                     self.follow(None);
                 }
             } else {
-                latency = Some(self.settle(&current, self.ready));
+                latency = Some(self.settle(&current, self.ready, period));
             }
         }
         if self.follows(self.frame + 1)
@@ -201,28 +202,35 @@ impl Pacer {
         {
             timeline.begin(self.frame + 1);
         }
-        latency = self.settle_finished().or(latency);
-        self.reserved = self.reserve.next(period);
-        let report = Report { released, latency, reserve: self.reserved };
+        latency = self.settle_finished(period).or(latency);
+        self.reserved = self.reserve.next(released + period, period);
+        let report = Report { released, latency, reserve: self.reserved.time };
 
         let returned = now();
         // In async the turns keep the average, however long each frame takes. Time a slow frame lost stays lost.
         self.turn = (self.turn + period).clamp(returned - period, returned + period);
-        let wanted = if is_async { self.turn } else { released + period - self.reserved };
-        let start = wanted.max(self.queue.start(self.pending.len()));
+        let wanted = if is_async { self.turn } else { released + period - self.reserved.time };
+        let free = self.queue.start(self.pending.len());
+        let start = wanted.max(free);
         // A wrong forecast of the card must not stop the game for longer than a frame of its own.
         let latest = returned + period.max(self.queue.interval as i64).min(100 * MS);
         let start = start.min(latest);
         self.scheduled = if start <= returned {
             returned
+        } else if free > wanted {
+            // The card sets the pace, and it has a frame to draw meanwhile.
+            self.waiter.near(start)
         } else if is_async {
             // Nothing waits after this one, so an inexact wake would show up in the pace.
             self.waiter.until(start);
             start
         } else {
-            self.waiter.before(start)
+            self.waiter.start(start)
         };
         self.started = now();
+        if !is_async {
+            self.waiter.arm(released + period);
+        }
         report
     }
 
@@ -234,7 +242,7 @@ impl Pacer {
     }
 
     /// Learns from the frames the card has finished since the last call and returns the latency of the newest.
-    fn settle_finished(&mut self) -> Option<i64> {
+    fn settle_finished(&mut self, period: i64) -> Option<i64> {
         /// Shorter than this is only the time it takes to send a frame.
         const SENDING: i64 = 500 * US;
         let timeline = self.timeline.as_mut()?;
@@ -254,18 +262,18 @@ impl Pacer {
             }
             self.queue.finish(frame, at);
             while let Some(pending) = self.pending.pop_front_if(|pending| pending.frame <= frame) {
-                latency = Some(self.settle(&pending, at));
+                latency = Some(self.settle(&pending, at, period));
             }
         }
         latency
     }
 
-    fn settle(&mut self, frame: &Pending, finished: i64) -> i64 {
+    fn settle(&mut self, frame: &Pending, finished: i64, period: i64) -> i64 {
         const LIGHT: i64 = 200 * US;
         let is_light = finished - frame.ready < LIGHT;
         self.light_frames = if is_light { self.light_frames.saturating_add(1) } else { 0 };
         // So short a time is what it takes to hear from the card, not work of its own.
-        self.reserve.observe(if is_light { frame.ready } else { finished } - frame.scheduled);
+        self.reserve.observe(frame.started, if is_light { frame.ready } else { finished } - frame.scheduled, frame.is_beat, period);
         frame.released.max(finished) - frame.started
     }
 }
